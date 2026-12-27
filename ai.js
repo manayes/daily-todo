@@ -36,14 +36,14 @@ export function buildDayPrompt({ dayLabel, day, done, remaining }) {
   lines.push(`끝낸 일 (${done.length}건)`);
   if (done.length === 0) lines.push('없음');
   for (const t of done) {
-    lines.push(`- ${t.text}${t.doneAt ? ` (${time(t.doneAt)} 완료)` : ''}`);
+    lines.push(`- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${t.doneAt ? ` (${time(t.doneAt)} 완료)` : ''}`);
   }
 
   lines.push('', `남은 일 (${remaining.length}건)`);
   if (remaining.length === 0) lines.push('없음');
   for (const t of remaining) {
     const late = t.day < day ? ` (${t.day}부터 밀림)` : '';
-    lines.push(`- ${t.text}${late}`);
+    lines.push(`- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${late}`);
   }
 
   lines.push('', '위 기록으로 이 날을 정리해 주세요.');

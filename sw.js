@@ -1,7 +1,7 @@
 // 서비스 워커: 앱 파일을 저장해 두어 인터넷이 없어도 앱이 열리게 한다.
 // 온라인일 때는 항상 최신 파일을 받아 오고, 실패했을 때만 저장본을 쓴다.
 
-const CACHE = 'todo-app-v2';
+const CACHE = 'todo-app-v3';
 
 const SHELL = [
   './',

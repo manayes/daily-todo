@@ -38,6 +38,14 @@ export function weekStart(key) {
   return addDays(key, -((weekday + 6) % 7));
 }
 
+/** n달 뒤의 같은 날. 그 달에 그 날이 없으면 말일로 맞춘다 (1월 31일 + 1달 = 2월 28일). */
+export function addMonths(key, n) {
+  const [y, m, d] = key.split('-').map(Number);
+  const first = new Date(y, m - 1 + n, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return dayKey(new Date(first.getFullYear(), first.getMonth(), Math.min(d, last)));
+}
+
 /** a가 b보다 며칠 뒤인지. */
 export function diffDays(a, b) {
   return Math.round((parseDay(a) - parseDay(b)) / DAY_MS);
@@ -80,6 +88,11 @@ export function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 'HH:MM' 꼴의 시각이면 그대로, 아니면 null. */
+export const validTime = (value) => (typeof value === 'string' && TIME_RE.test(value) ? value : null);
+
 export function normalizeItem(raw) {
   if (!raw || typeof raw.text !== 'string' || !raw.text.trim()) return null;
   const createdAt = Number(raw.createdAt) || Date.now();
@@ -90,7 +103,7 @@ export function normalizeItem(raw) {
       ? raw.due
       : dayKey(new Date(createdAt));
   const done = Boolean(raw.done);
-  return {
+  const item = {
     id: String(raw.id || newId()),
     text: raw.text.trim(),
     day,
@@ -99,6 +112,10 @@ export function normalizeItem(raw) {
     createdAt,
     source: raw.source === 'voice' ? 'voice' : 'text',
   };
+  // 시각(예: '15:00')은 정해진 기록에만 둔다. 없는 기록은 예전 모양 그대로다.
+  const time = validTime(raw.time);
+  if (time) item.time = time;
+  return item;
 }
 
 export function loadItems() {

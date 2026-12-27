@@ -36,6 +36,7 @@
       <div class="seg" role="group" aria-label="기간">
         <button class="seg-btn" id="view-day" type="button" aria-pressed="true">하루</button>
         <button class="seg-btn" id="view-week" type="button" aria-pressed="false">주간</button>
+        <button class="seg-btn" id="view-month" type="button" aria-pressed="false">달력</button>
       </div>
       <button class="search-open" id="search-open" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
@@ -91,6 +92,27 @@
       </section>
       <div id="week-days"></div>
       <p class="empty" id="week-empty" hidden>이 주의 기록이 없어요.</p>
+    </div>
+
+    <div id="month-view" hidden>
+      <section class="calendar" aria-label="달력">
+        <div class="cal-weekdays" aria-hidden="true">
+          <span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span><span>일</span>
+        </div>
+        <div class="cal-grid" id="cal-grid"></div>
+        <p class="cal-legend">
+          <span><span class="cal-rem">1</span> 남은 일 &nbsp; <span class="cal-done">✓1</span> 한 일</span>
+          <span id="month-note"></span>
+        </p>
+      </section>
+      <section class="group" id="month-day">
+        <h2 class="week-head">
+          <button class="week-day-btn" id="month-day-open" type="button"></button>
+          <span class="count" id="month-day-count"></span>
+        </h2>
+        <ul class="list rows" id="month-day-list"></ul>
+        <p class="empty cal-empty" id="month-day-empty" hidden>이 날의 기록이 없어요.<br>아래에 적으면 이 날에 기록돼요.</p>
+      </section>
     </div>
   </main>
 
