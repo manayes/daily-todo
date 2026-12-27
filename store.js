@@ -32,6 +32,12 @@ export function addDays(key, n) {
   return dayKey(date);
 }
 
+/** 그 날짜가 속한 주의 월요일. 한 주는 월요일에 시작해 일요일에 끝난다. */
+export function weekStart(key) {
+  const weekday = parseDay(key).getDay(); // 0 = 일요일
+  return addDays(key, -((weekday + 6) % 7));
+}
+
 /** a가 b보다 며칠 뒤인지. */
 export function diffDays(a, b) {
   return Math.round((parseDay(a) - parseDay(b)) / DAY_MS);

@@ -25,6 +25,23 @@ const els = {
   aiMeta: $('ai-meta'),
   aiClear: $('ai-clear'),
   aiStale: $('ai-stale'),
+  viewDayBtn: $('view-day'),
+  viewWeekBtn: $('view-week'),
+  dayView: $('day-view'),
+  weekView: $('week-view'),
+  weekRecorded: $('week-recorded'),
+  weekDone: $('week-done'),
+  weekRemaining: $('week-remaining'),
+  weekProgress: $('week-progress'),
+  weekNote: $('week-note'),
+  weekDays: $('week-days'),
+  weekEmpty: $('week-empty'),
+  searchOpen: $('search-open'),
+  search: $('search'),
+  searchInput: $('search-input'),
+  searchClose: $('search-close'),
+  searchNote: $('search-note'),
+  searchResults: $('search-results'),
   lists: $('lists'),
   remainingSection: $('remaining-section'),
   remainingCount: $('remaining-count'),
@@ -73,6 +90,22 @@ const formatTime = (ms) => timeFormat.format(new Date(ms));
 const formatSummaryTime = (ms, day) =>
   store.dayKey(new Date(ms)) === day ? formatTime(ms) : `${formatShortDay(store.dayKey(new Date(ms)))} ${formatTime(ms)}`;
 
+const weekdayFormat = new Intl.DateTimeFormat('ko-KR', { weekday: 'long' });
+const dayOnlyFormat = new Intl.DateTimeFormat('ko-KR', { day: 'numeric' });
+
+/** '12월 21일 ~ 27일'. 달이 바뀌면 뒤쪽에도 달을 적는다. */
+function formatWeekRange(start) {
+  const end = store.addDays(start, 6);
+  const sameMonth = start.slice(0, 7) === end.slice(0, 7);
+  const tail = sameMonth ? dayOnlyFormat.format(store.parseDay(end)) : formatShortDay(end);
+  return `${formatShortDay(start)} ~ ${tail}`;
+}
+
+function relativeWeekLabel(start) {
+  const diff = store.diffDays(start, store.weekStart(store.dayKey())) / 7;
+  return { '-1': '지난주', 0: '이번 주', 1: '다음 주' }[diff] || '';
+}
+
 /** 홈 화면에 설치한 앱으로 열렸는지. */
 const standalone =
   window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -82,6 +115,7 @@ let settings = store.loadSettings();
 let summaries = store.loadSummaries();
 let lastToday = store.dayKey();
 let viewDay = lastToday;
+let viewMode = 'day'; // 'day' | 'week'
 let editingId = null;
 let aiBusyDay = null;
 let session = null; // 진행 중인 음성 듣기
@@ -169,7 +203,8 @@ function commit() {
 }
 
 function addEntry(raw, source) {
-  const parsed = interpret(raw, viewDay);
+  // 주간 화면에서는 보고 있는 '하루'가 없으므로 오늘을 기준으로 삼는다.
+  const parsed = interpret(raw, viewMode === 'week' ? store.dayKey() : viewDay);
   if (!parsed.text) return;
 
   items.unshift({
@@ -184,7 +219,7 @@ function addEntry(raw, source) {
   commit();
 
   // 눈앞에 그대로 보이는 평범한 입력에는 알림을 띄우지 않는다.
-  const elsewhere = parsed.day !== viewDay;
+  const elsewhere = viewMode === 'week' || parsed.day !== viewDay;
   if (source === 'voice' || elsewhere || parsed.done) {
     const where = elsewhere ? `${relativeLabel(parsed.day) || formatShortDay(parsed.day)} ` : '';
     showToast(`${where}${parsed.done ? '한 일' : '할 일'}로 기록했어요`);
@@ -243,6 +278,242 @@ function goToDay(day) {
   viewDay = day;
   editingId = null;
   render();
+}
+
+function setViewMode(mode) {
+  viewMode = mode;
+  editingId = null;
+  render();
+  window.scrollTo(0, 0);
+}
+
+/** 주간 화면이나 검색 결과에서 고른 기록이 있는 날을 열고, 그 기록을 잠깐 강조한다. */
+function openItem(day, id) {
+  viewMode = 'day';
+  goToDay(day);
+  const row = id && [...els.lists.querySelectorAll('.item')].find((li) => li.dataset.id === id);
+  if (!row) {
+    window.scrollTo(0, 0);
+    return;
+  }
+  row.classList.add('flash');
+  row.scrollIntoView({ block: 'center' });
+}
+
+/** 기록이 놓인 날. 끝낸 일은 끝낸 날, 남은 일은 하기로 한 날. */
+const homeDay = (item) => (item.done ? store.doneDay(item) : item.day);
+
+// ---------- 주간 모아 보기 ----------
+
+function weekData(start) {
+  const end = store.addDays(start, 6);
+  const today = store.dayKey();
+
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = store.addDays(start, i);
+    return {
+      day,
+      done: items
+        .filter((t) => t.done && store.doneDay(t) === day)
+        .sort((a, b) => (a.doneAt || a.createdAt) - (b.doneAt || b.createdAt)),
+      remaining: items.filter((t) => !t.done && t.day === day).sort((a, b) => a.createdAt - b.createdAt),
+    };
+  });
+
+  const recorded = items.filter((t) => {
+    const created = store.dayKey(new Date(t.createdAt));
+    return created >= start && created <= end;
+  });
+
+  return {
+    days,
+    recorded,
+    done: days.reduce((n, d) => n + d.done.length, 0),
+    remaining: days.reduce((n, d) => n + d.remaining.length, 0),
+    // 이번 주를 볼 때만: 지난주 이전부터 끝내지 못하고 넘어온 일
+    carried: today >= start && today <= end ? items.filter((t) => !t.done && t.day < start) : [],
+  };
+}
+
+function weekNote(data) {
+  const parts = [];
+  if (data.done + data.remaining > 0 && data.remaining === 0) parts.push('모두 끝냈어요');
+
+  const busiest = data.days.reduce((best, d) => (d.done.length > best.done.length ? d : best), data.days[0]);
+  if (busiest.done.length >= 2) {
+    parts.push(`가장 많이 끝낸 날 ${weekdayFormat.format(store.parseDay(busiest.day))} ${busiest.done.length}건`);
+  }
+
+  const voiceCount = data.recorded.filter((t) => t.source === 'voice').length;
+  if (voiceCount) parts.push(`음성 기록 ${voiceCount}건`);
+  if (data.carried.length) parts.push(`이전부터 밀린 일 ${data.carried.length}건`);
+  return parts.join(' · ');
+}
+
+/** 주간 화면과 검색 결과에 쓰는 읽기 전용 줄. 누르면 그 날로 간다. */
+function renderRow(item, { terms = [], showDay = false } = {}) {
+  const li = document.createElement('li');
+  li.className = 'row' + (item.done ? ' done' : '');
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'row-btn';
+  btn.dataset.day = homeDay(item);
+  btn.dataset.id = item.id;
+
+  const body = document.createElement('span');
+  body.className = 'body';
+  const text = span('text', '');
+  text.append(...highlight(item.text, terms));
+  body.append(text);
+
+  if (showDay) {
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.append(span('', formatDay(homeDay(item))), span('', item.done ? '한 일' : '남은 일'));
+    body.append(meta);
+  }
+
+  const mark = span('mark', '');
+  mark.setAttribute('aria-hidden', 'true');
+  btn.append(mark, body);
+  if (!showDay) btn.setAttribute('aria-label', `${item.done ? '한 일' : '남은 일'}: ${item.text}`);
+  li.append(btn);
+  return li;
+}
+
+function renderWeekGroup(title, chipText, countText, rows, day) {
+  const section = document.createElement('section');
+  section.className = 'group';
+
+  const head = document.createElement('h2');
+  head.className = 'week-head';
+  if (day) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'week-day-btn';
+    open.dataset.day = day;
+    open.textContent = title;
+    if (chipText) open.append(span('chip', chipText));
+    head.append(open);
+  } else {
+    head.append(span('', title));
+  }
+  head.append(span('count', countText));
+
+  const list = document.createElement('ul');
+  list.className = 'list rows';
+  list.append(...rows);
+  section.append(head, list);
+  return section;
+}
+
+function renderWeek() {
+  const start = store.weekStart(viewDay);
+  const data = weekData(start);
+  const total = data.done + data.remaining;
+
+  els.weekRecorded.textContent = data.recorded.length;
+  els.weekDone.textContent = data.done;
+  els.weekRemaining.textContent = data.remaining;
+  els.weekProgress.style.width = total ? `${(data.done / total) * 100}%` : '0';
+  const note = weekNote(data);
+  els.weekNote.textContent = note;
+  els.weekNote.hidden = !note;
+
+  const groups = data.days
+    .filter((d) => d.done.length + d.remaining.length > 0)
+    .map((d) => {
+      const counts = [];
+      if (d.done.length) counts.push(`한 일 ${d.done.length}`);
+      if (d.remaining.length) counts.push(`남은 일 ${d.remaining.length}`);
+      return renderWeekGroup(
+        formatDay(d.day),
+        relativeLabel(d.day),
+        counts.join(' · '),
+        [...d.remaining, ...d.done].map((t) => renderRow(t)),
+        d.day
+      );
+    });
+
+  if (data.carried.length) {
+    groups.push(
+      renderWeekGroup('이전부터 밀린 일', '', `${data.carried.length}`, data.carried.map((t) => renderRow(t, { showDay: true })))
+    );
+  }
+
+  els.weekDays.replaceChildren(...groups);
+  els.weekEmpty.hidden = groups.length > 0;
+}
+
+// ---------- 검색 ----------
+
+const SEARCH_LIMIT = 100;
+
+const searchTerms = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** 글에서 검색어와 겹치는 부분을 <mark>로 감싼 노드 목록을 만든다. */
+function highlight(text, terms) {
+  if (!terms.length) return [document.createTextNode(text)];
+
+  const lower = text.toLowerCase();
+  const ranges = [];
+  for (const term of terms) {
+    for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + term.length)) {
+      ranges.push([at, at + term.length]);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+
+  const nodes = [];
+  let pos = 0;
+  for (const [from, to] of ranges) {
+    if (to <= pos) continue; // 앞의 표시와 완전히 겹침
+    const begin = Math.max(from, pos);
+    if (begin > pos) nodes.push(document.createTextNode(text.slice(pos, begin)));
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(begin, to);
+    nodes.push(mark);
+    pos = to;
+  }
+  if (pos < text.length) nodes.push(document.createTextNode(text.slice(pos)));
+  return nodes;
+}
+
+function renderSearch() {
+  const terms = searchTerms(els.searchInput.value);
+  if (!terms.length) {
+    els.searchResults.hidden = true;
+    els.searchResults.replaceChildren();
+    els.searchNote.textContent = items.length
+      ? `기록 ${items.length}건에서 찾아요. 단어를 띄어 쓰면 모두 들어 있는 기록만 보여요.`
+      : '아직 기록이 없어요.';
+    return;
+  }
+
+  const found = items
+    .filter((t) => {
+      const text = t.text.toLowerCase();
+      return terms.every((term) => text.includes(term));
+    })
+    .sort((a, b) => (homeDay(a) === homeDay(b) ? b.createdAt - a.createdAt : homeDay(a) < homeDay(b) ? 1 : -1));
+
+  els.searchNote.textContent = !found.length
+    ? '찾는 기록이 없어요.'
+    : found.length > SEARCH_LIMIT
+      ? `${found.length}건 중 최근 ${SEARCH_LIMIT}건만 보여요. 단어를 더 넣어 좁혀 보세요.`
+      : `${found.length}건`;
+  els.searchResults.replaceChildren(
+    ...found.slice(0, SEARCH_LIMIT).map((t) => renderRow(t, { terms, showDay: true }))
+  );
+  els.searchResults.hidden = found.length === 0;
+}
+
+function openSearch() {
+  els.searchInput.value = '';
+  renderSearch();
+  if (!els.search.open) els.search.showModal();
+  els.searchInput.focus();
 }
 
 // ---------- 표시 ----------
@@ -338,12 +609,28 @@ function render() {
   const total = data.remaining.length + data.done.length;
 
   // 날짜
-  els.dateLabel.textContent = formatDay(viewDay);
-  const rel = relativeLabel(viewDay);
+  const week = viewMode === 'week';
+  const weekStartDay = store.weekStart(viewDay);
+  els.dateLabel.textContent = week ? formatWeekRange(weekStartDay) : formatDay(viewDay);
+  const rel = week ? relativeWeekLabel(weekStartDay) : relativeLabel(viewDay);
+  const onCurrent = week ? weekStartDay === store.weekStart(today) : viewDay === today;
   els.dateRel.textContent = rel;
-  els.dateRel.hidden = !rel;
+  // 주간 화면은 날짜 줄이 길어서, 다른 주를 볼 때는 '이번 주로' 버튼에 자리를 내준다.
+  els.dateRel.hidden = !rel || (week && !onCurrent);
+  els.dateBtn.classList.toggle('range', week);
   els.dateInput.value = viewDay;
-  els.todayBtn.hidden = viewDay === today;
+  els.todayBtn.hidden = onCurrent;
+  els.todayBtn.textContent = week ? '이번 주로' : '오늘로';
+  els.prevDay.setAttribute('aria-label', week ? '이전 주' : '이전 날');
+  els.nextDay.setAttribute('aria-label', week ? '다음 주' : '다음 날');
+
+  // 보기
+  els.viewDayBtn.setAttribute('aria-pressed', String(!week));
+  els.viewWeekBtn.setAttribute('aria-pressed', String(week));
+  els.dayView.hidden = week;
+  els.weekView.hidden = !week;
+  if (week) renderWeek();
+  if (els.search.open) renderSearch();
 
   // 하루 정리
   els.statRecorded.textContent = data.recorded.length;
@@ -567,8 +854,33 @@ function applyRemote(kind, remote) {
 
 // ---------- 이벤트 ----------
 
-els.prevDay.addEventListener('click', () => goToDay(store.addDays(viewDay, -1)));
-els.nextDay.addEventListener('click', () => goToDay(store.addDays(viewDay, 1)));
+const step = () => (viewMode === 'week' ? 7 : 1);
+els.prevDay.addEventListener('click', () => goToDay(store.addDays(viewDay, -step())));
+els.nextDay.addEventListener('click', () => goToDay(store.addDays(viewDay, step())));
+
+els.viewDayBtn.addEventListener('click', () => setViewMode('day'));
+els.viewWeekBtn.addEventListener('click', () => setViewMode('week'));
+
+// 주간 화면: 날짜나 기록을 누르면 그 날을 연다.
+els.weekDays.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-day]');
+  if (target) openItem(target.dataset.day, target.dataset.id);
+});
+
+// 검색
+els.searchOpen.addEventListener('click', openSearch);
+els.searchClose.addEventListener('click', () => els.search.close());
+els.searchInput.addEventListener('input', renderSearch);
+els.search.addEventListener('click', (e) => {
+  if (e.target === els.search) {
+    els.search.close(); // 바깥(배경)을 누르면 닫기
+    return;
+  }
+  const target = e.target.closest('[data-day]');
+  if (!target) return;
+  els.search.close();
+  openItem(target.dataset.day, target.dataset.id);
+});
 els.todayBtn.addEventListener('click', () => goToDay(store.dayKey()));
 
 els.dateBtn.addEventListener('click', () => {

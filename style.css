@@ -124,6 +124,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   white-space: nowrap;
 }
 .date-btn:hover { background: var(--line); }
+.date-btn.range { font-size: 18px; }
+.top .text-btn { flex: none; white-space: nowrap; }
 
 .chip {
   padding: 1px 8px;
@@ -149,6 +151,52 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 
 #next-day { margin-right: auto; }
+
+/* 하루 · 주간 전환과 검색 */
+.views {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--line);
+}
+.seg-btn {
+  min-height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.seg-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+}
+
+.search-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+}
+.search-open svg { width: 16px; height: 16px; }
+.search-open:hover { border-color: var(--accent); color: var(--text); }
 
 /* 하루 정리 */
 .summary {
@@ -346,6 +394,81 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   .item:focus-within .actions { opacity: 1; }
 }
 
+/* 방금 찾아온 기록을 잠깐 강조 */
+.item.flash { animation: flash 1.6s ease-out; }
+@keyframes flash {
+  0%, 35% { background: var(--accent-soft); }
+  100% { background: transparent; }
+}
+
+/* 주간 화면 · 검색 결과의 읽기 전용 줄 */
+.week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.week-day-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.week-day-btn:hover { background: var(--line); }
+
+.row + .row { border-top: 1px solid var(--line); }
+.row-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.row-btn:hover { background: var(--bg); }
+.row-btn:focus-visible { outline-offset: -2px; }
+.row .body { display: block; }
+.row.done .text { color: var(--muted); }
+.row .meta { margin-top: 2px; }
+
+.mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  display: grid;
+  place-content: center;
+}
+.row.done .mark { background: var(--accent); border-color: var(--accent); }
+.row.done .mark::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .empty {
   margin-top: 24px;
   padding: 40px 16px;
@@ -488,6 +611,46 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   text-decoration: underline;
 }
 
+/* 검색 */
+.search {
+  width: min(560px, calc(100vw - 24px));
+  height: min(680px, calc(100vh - 24px));
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+.search[open] { display: flex; flex-direction: column; }
+.search::backdrop { background: rgba(0, 0, 0, .35); }
+
+.search-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 10px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 17px;
+}
+.search-input::placeholder { color: var(--muted); }
+.search-input:focus { outline: none; }
+.search-input::-webkit-search-cancel-button { display: none; }
+
+.search-note { flex: none; padding: 12px 16px 8px; color: var(--muted); font-size: 13px; }
+#search-results { flex: 0 1 auto; min-height: 0; margin: 0 12px 12px; overflow-y: auto; }
+
 /* 설정 */
 .settings {
   width: min(520px, calc(100vw - 24px));
@@ -578,6 +741,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 @media (max-width: 380px) {
   .date-btn { font-size: 18px; }
+  .date-btn.range { font-size: 17px; }
+  .top .text-btn { padding: 6px; }
   .stats dd { font-size: 24px; }
 }
 
