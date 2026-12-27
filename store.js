@@ -93,6 +93,9 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** 'HH:MM' 꼴의 시각이면 그대로, 아니면 null. */
 export const validTime = (value) => (typeof value === 'string' && TIME_RE.test(value) ? value : null);
 
+/** 할 일이 아니라 적어 두기만 하는 기록(메모 · 아이디어)인지. */
+export const isNote = (item) => item.kind === 'idea' || item.kind === 'memo';
+
 export function normalizeItem(raw) {
   if (!raw || typeof raw.text !== 'string' || !raw.text.trim()) return null;
   const createdAt = Number(raw.createdAt) || Date.now();
@@ -102,7 +105,9 @@ export function normalizeItem(raw) {
     : DAY_RE.test(raw.due)
       ? raw.due
       : dayKey(new Date(createdAt));
-  const done = Boolean(raw.done);
+  // 메모와 아이디어는 끝낼 일이 아니므로 완료도 시각도 없다.
+  const kind = isNote(raw) ? raw.kind : null;
+  const done = !kind && Boolean(raw.done);
   const item = {
     id: String(raw.id || newId()),
     text: raw.text.trim(),
@@ -113,8 +118,10 @@ export function normalizeItem(raw) {
     source: raw.source === 'voice' ? 'voice' : 'text',
   };
   // 시각(예: '15:00')은 정해진 기록에만 둔다. 없는 기록은 예전 모양 그대로다.
-  const time = validTime(raw.time);
+  const time = kind ? null : validTime(raw.time);
   if (time) item.time = time;
+  // 종류도 메모일 때만 둔다. 없으면 할 일이다.
+  if (kind) item.kind = kind;
   return item;
 }
 

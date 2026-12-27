@@ -1,5 +1,5 @@
 import * as store from './store.js';
-import { interpret } from './parse.js';
+import { interpret, splitNote } from './parse.js';
 import * as voice from './voice.js';
 import { buildDayPrompt, summarizeDay } from './ai.js';
 import * as sync from './sync.js';
@@ -51,6 +51,11 @@ const els = {
   searchClose: $('search-close'),
   searchNote: $('search-note'),
   searchResults: $('search-results'),
+  searchAll: $('search-all'),
+  searchNotes: $('search-notes'),
+  notesSection: $('notes-section'),
+  notesCount: $('notes-count'),
+  notesList: $('notes-list'),
   lists: $('lists'),
   remainingSection: $('remaining-section'),
   remainingCount: $('remaining-count'),
@@ -86,7 +91,16 @@ const ICONS = {
   edit: 'M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   delete: 'M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6',
   mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z M5 11a7 7 0 0 0 14 0 M12 18v3',
+  task: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Z M8 12l3 3 5-6',
+  idea: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3Z',
+  memo: 'M6 3h9l4 4v14H6Z M9 10h6 M9 14h6 M9 18h3',
 };
+
+const isNote = store.isNote;
+const KIND_LABEL = { idea: '아이디어', memo: '메모' };
+
+/** '아이디어' · '메모' · '한 일' · '남은 일' */
+const statusLabel = (item) => (isNote(item) ? KIND_LABEL[item.kind] : item.done ? '한 일' : '남은 일');
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
 const shortDateFormat = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric' });
@@ -140,6 +154,7 @@ let summaries = store.loadSummaries();
 let lastToday = store.dayKey();
 let viewDay = lastToday;
 let viewMode = 'day'; // 'day' | 'week' | 'month'
+let searchKind = 'all'; // 'all' | 'note'
 let editingId = null;
 let aiBusyDay = null;
 let session = null; // 진행 중인 음성 듣기
@@ -164,16 +179,19 @@ function dayData(day) {
 
   // 오늘 화면에는 지난 날에 못 끝낸 일도 함께 보여 준다.
   const remaining = items
-    .filter((t) => !t.done && (t.day === day || (day === today && t.day < today)))
+    .filter((t) => !t.done && !isNote(t) && (t.day === day || (day === today && t.day < today)))
     .sort((a, b) => (a.day === b.day ? byTime(a, b) || b.createdAt - a.createdAt : a.day > b.day ? -1 : 1));
 
   const done = items
     .filter((t) => t.done && store.doneDay(t) === day)
     .sort((a, b) => (b.doneAt || b.createdAt) - (a.doneAt || a.createdAt));
 
+  // 메모와 아이디어는 적은 날에만 있고, 다음 날로 밀리지 않는다.
+  const notes = items.filter((t) => isNote(t) && t.day === day).sort((a, b) => b.createdAt - a.createdAt);
+
   const recorded = items.filter((t) => store.dayKey(new Date(t.createdAt)) === day);
 
-  return { remaining, done, recorded };
+  return { remaining, done, notes, recorded };
 }
 
 /**
@@ -187,6 +205,10 @@ function daySignature(day) {
     const doneOn = t.done ? store.doneDay(t) : null;
     // 시각은 있을 때만 붙여서, 시각이 없던 때 만든 정리의 지문과 어긋나지 않게 한다.
     const body = `${t.id}|${t.text}${t.time ? `|${t.time}` : ''}`;
+    if (isNote(t)) {
+      if (t.day === day) lines.push(`n|${body}`);
+      continue;
+    }
     if (doneOn === day) lines.push(`d|${body}`);
     else if (t.day === day && (!t.done || doneOn > day)) lines.push(`r|${body}`);
   }
@@ -202,10 +224,11 @@ function relativeLabel(day) {
 
 function summaryNote(data, day) {
   const total = data.remaining.length + data.done.length;
-  if (total === 0 && data.recorded.length === 0) return '';
+  if (total === 0 && data.recorded.length === 0 && data.notes.length === 0) return '';
 
   const parts = [];
   if (total > 0 && data.remaining.length === 0) parts.push('모두 끝냈어요');
+  if (data.notes.length) parts.push(`메모 ${data.notes.length}건`);
 
   const late = data.remaining.filter((t) => t.day < day).length;
   if (late) parts.push(`밀린 일 ${late}건 포함`);
@@ -249,16 +272,17 @@ function addEntry(raw, source) {
     source,
   };
   if (parsed.time) item.time = parsed.time;
+  if (parsed.kind) item.kind = parsed.kind;
   items.unshift(item);
   commit();
 
   // 눈앞에 그대로 보이는 평범한 입력에는 알림을 띄우지 않는다.
   const elsewhere = viewMode === 'week' || parsed.day !== viewDay;
-  if (source === 'voice' || elsewhere || parsed.done) {
+  if (source === 'voice' || elsewhere || parsed.done || parsed.kind) {
     const where = elsewhere ? `${relativeLabel(parsed.day) || formatShortDay(parsed.day)} ` : '';
     const when = parsed.time ? `${formatClock(parsed.time)} ` : '';
     showToast(
-      `${where}${when}${parsed.done ? '한 일' : '할 일'}로 기록했어요`,
+      `${where}${when}${parsed.kind ? KIND_LABEL[parsed.kind] : parsed.done ? '한 일' : '할 일'}로 기록했어요`,
       // 다른 날에 들어간 기록은 바로 가 볼 수 있게 한다.
       elsewhere ? { label: '보기', run: () => openItem(parsed.day, item.id) } : undefined
     );
@@ -267,7 +291,7 @@ function addEntry(raw, source) {
 
 function toggleItem(id) {
   const item = find(id);
-  if (!item) return;
+  if (!item || isNote(item)) return;
   const today = store.dayKey();
 
   if (item.done) {
@@ -288,12 +312,41 @@ function toggleItem(id) {
 function saveEdit(id, text, time) {
   const item = find(id);
   if (item) {
-    if (text) item.text = text;
-    if (time) item.time = time;
-    else delete item.time;
+    // 할 일을 고치면서 맨 앞에 '메모'나 '아이디어'를 붙이면 메모로 바꾼다.
+    const note = !isNote(item) && text ? splitNote(text) : null;
+    if (note) {
+      item.kind = note.kind;
+      item.text = note.text;
+      item.done = false;
+      item.doneAt = null;
+      delete item.time;
+    } else {
+      if (text) item.text = text;
+      if (time && !isNote(item)) item.time = time;
+      else delete item.time;
+    }
   }
   editingId = null;
   commit();
+}
+
+/** 메모나 아이디어를 할 일로 바꾼다. 그 날의 남은 일이 된다. */
+function turnIntoTask(id) {
+  const item = find(id);
+  if (!item || !isNote(item)) return;
+  const kind = item.kind;
+  delete item.kind;
+  commit();
+  showToast('할 일로 바꿨어요', {
+    label: '되돌리기',
+    run() {
+      const again = find(id);
+      if (!again || again.done) return;
+      again.kind = kind;
+      delete again.time;
+      commit();
+    },
+  });
 }
 
 function deleteItem(id) {
@@ -357,10 +410,22 @@ function dayLists(day) {
       .filter((t) => t.done && store.doneDay(t) === day)
       .sort((a, b) => (a.doneAt || a.createdAt) - (b.doneAt || b.createdAt)),
     remaining: items
-      .filter((t) => !t.done && t.day === day)
+      .filter((t) => !t.done && !isNote(t) && t.day === day)
       .sort((a, b) => byTime(a, b) || a.createdAt - b.createdAt),
+    notes: items.filter((t) => isNote(t) && t.day === day).sort((a, b) => a.createdAt - b.createdAt),
   };
 }
+
+/** 주간 화면과 달력의 날짜 옆에 적는 '한 일 1 · 남은 일 2 · 메모 1'. */
+function countsText(lists) {
+  const counts = [];
+  if (lists.done.length) counts.push(`한 일 ${lists.done.length}`);
+  if (lists.remaining.length) counts.push(`남은 일 ${lists.remaining.length}`);
+  if (lists.notes.length) counts.push(`메모 ${lists.notes.length}`);
+  return counts.join(' · ');
+}
+
+const listRows = (lists) => [...lists.remaining, ...lists.notes, ...lists.done].map((t) => renderRow(t));
 
 function weekData(start) {
   const end = store.addDays(start, 6);
@@ -379,7 +444,7 @@ function weekData(start) {
     done: days.reduce((n, d) => n + d.done.length, 0),
     remaining: days.reduce((n, d) => n + d.remaining.length, 0),
     // 이번 주를 볼 때만: 지난주 이전부터 끝내지 못하고 넘어온 일
-    carried: today >= start && today <= end ? items.filter((t) => !t.done && t.day < start) : [],
+    carried: today >= start && today <= end ? items.filter((t) => !t.done && !isNote(t) && t.day < start) : [],
   };
 }
 
@@ -400,8 +465,9 @@ function weekNote(data) {
 
 /** 주간 화면과 검색 결과에 쓰는 읽기 전용 줄. 누르면 그 날로 간다. */
 function renderRow(item, { terms = [], showDay = false } = {}) {
+  const note = isNote(item);
   const li = document.createElement('li');
-  li.className = 'row' + (item.done ? ' done' : '');
+  li.className = 'row' + (note ? ' kind-note' : item.done ? ' done' : '');
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -419,16 +485,17 @@ function renderRow(item, { terms = [], showDay = false } = {}) {
   if (showDay) {
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.append(span('', formatDay(homeDay(item))), span('', item.done ? '한 일' : '남은 일'));
+    meta.append(span('', formatDay(homeDay(item))), span('', statusLabel(item)));
     body.append(meta);
   }
 
-  const mark = span('mark', '');
+  const mark = span(note ? 'note-mark' : 'mark', '');
+  if (note) mark.append(svgIcon(ICONS[item.kind]));
   mark.setAttribute('aria-hidden', 'true');
   btn.append(mark, body);
   if (!showDay) {
     const when = item.time ? `${formatClock(item.time)} ` : '';
-    btn.setAttribute('aria-label', `${item.done ? '한 일' : '남은 일'}: ${when}${item.text}`);
+    btn.setAttribute('aria-label', `${statusLabel(item)}: ${when}${item.text}`);
   }
   li.append(btn);
   return li;
@@ -474,19 +541,8 @@ function renderWeek() {
   els.weekNote.hidden = !note;
 
   const groups = data.days
-    .filter((d) => d.done.length + d.remaining.length > 0)
-    .map((d) => {
-      const counts = [];
-      if (d.done.length) counts.push(`한 일 ${d.done.length}`);
-      if (d.remaining.length) counts.push(`남은 일 ${d.remaining.length}`);
-      return renderWeekGroup(
-        formatDay(d.day),
-        relativeLabel(d.day),
-        counts.join(' · '),
-        [...d.remaining, ...d.done].map((t) => renderRow(t)),
-        d.day
-      );
-    });
+    .filter((d) => d.done.length + d.remaining.length + d.notes.length > 0)
+    .map((d) => renderWeekGroup(formatDay(d.day), relativeLabel(d.day), countsText(d), listRows(d), d.day));
 
   if (data.carried.length) {
     groups.push(
@@ -510,9 +566,11 @@ function renderMonth() {
   // 날짜별로 남은 일과 한 일의 수를 센다.
   const remaining = new Map();
   const done = new Map();
+  const notes = new Map();
   const bump = (map, day) => map.set(day, (map.get(day) || 0) + 1);
   for (const t of items) {
-    if (t.done) bump(done, store.doneDay(t));
+    if (isNote(t)) bump(notes, t.day);
+    else if (t.done) bump(done, store.doneDay(t));
     else bump(remaining, t.day);
   }
 
@@ -520,13 +578,16 @@ function renderMonth() {
   const cells = [];
   let monthDone = 0;
   let monthRemaining = 0;
+  let monthNotes = 0;
   for (let day = store.weekStart(first); day <= last || cells.length % 7; day = store.addDays(day, 1)) {
     const inMonth = day >= first && day <= last;
     const r = remaining.get(day) || 0;
     const d = done.get(day) || 0;
+    const n = notes.get(day) || 0;
     if (inMonth) {
       monthRemaining += r;
       monthDone += d;
+      monthNotes += n;
     }
 
     const cell = document.createElement('button');
@@ -539,18 +600,23 @@ function renderMonth() {
     cell.setAttribute('aria-pressed', String(day === viewDay));
     cell.setAttribute(
       'aria-label',
-      [formatDay(day), day === today && '오늘', r && `남은 일 ${r}건`, d && `한 일 ${d}건`].filter(Boolean).join(', ')
+      [formatDay(day), day === today && '오늘', r && `남은 일 ${r}건`, d && `한 일 ${d}건`, n && `메모 ${n}건`]
+        .filter(Boolean)
+        .join(', ')
     );
 
     const marks = span('cal-marks', '');
     if (r) marks.append(span('cal-rem', countLabel(r)));
     if (d) marks.append(span('cal-done', `✓${countLabel(d)}`));
+    if (n) marks.append(span('cal-note', ''));
     cell.append(span('cal-num', String(Number(day.slice(8)))), marks);
     cells.push(cell);
   }
   els.calGrid.replaceChildren(...cells);
   els.monthNote.textContent =
-    monthDone + monthRemaining ? `이 달 한 일 ${monthDone} · 남은 일 ${monthRemaining}` : '이 달의 기록이 없어요';
+    monthDone + monthRemaining + monthNotes
+      ? `이 달 한 일 ${monthDone} · 남은 일 ${monthRemaining}${monthNotes ? ` · 메모 ${monthNotes}` : ''}`
+      : '이 달의 기록이 없어요';
 
   // 고른 날의 기록
   const lists = dayLists(viewDay);
@@ -559,12 +625,9 @@ function renderMonth() {
   if (rel) els.monthDayOpen.append(span('chip', rel));
   els.monthDayOpen.dataset.day = viewDay;
 
-  const counts = [];
-  if (lists.done.length) counts.push(`한 일 ${lists.done.length}`);
-  if (lists.remaining.length) counts.push(`남은 일 ${lists.remaining.length}`);
-  els.monthDayCount.textContent = counts.join(' · ');
+  els.monthDayCount.textContent = countsText(lists);
 
-  const rows = [...lists.remaining, ...lists.done].map((t) => renderRow(t));
+  const rows = listRows(lists);
   els.monthDayList.replaceChildren(...rows);
   els.monthDayList.hidden = rows.length === 0;
   els.monthDayEmpty.hidden = rows.length > 0;
@@ -606,7 +669,12 @@ function highlight(text, terms) {
 
 function renderSearch() {
   const terms = searchTerms(els.searchInput.value);
-  if (!terms.length) {
+  const notesOnly = searchKind === 'note';
+  els.searchAll.setAttribute('aria-pressed', String(!notesOnly));
+  els.searchNotes.setAttribute('aria-pressed', String(notesOnly));
+
+  // 전체에서 찾을 때는 검색어가 있어야 한다. 메모만 볼 때는 검색어 없이도 모두 보여 준다.
+  if (!terms.length && !notesOnly) {
     els.searchResults.hidden = true;
     els.searchResults.replaceChildren();
     els.searchNote.textContent = items.length
@@ -615,18 +683,24 @@ function renderSearch() {
     return;
   }
 
-  const found = items
+  const pool = notesOnly ? items.filter(isNote) : items;
+  const found = pool
     .filter((t) => {
       const text = t.text.toLowerCase();
       return terms.every((term) => text.includes(term));
     })
     .sort((a, b) => (homeDay(a) === homeDay(b) ? b.createdAt - a.createdAt : homeDay(a) < homeDay(b) ? 1 : -1));
 
+  const what = notesOnly ? '메모 · 아이디어 ' : '';
   els.searchNote.textContent = !found.length
-    ? '찾는 기록이 없어요.'
+    ? notesOnly && !pool.length
+      ? "아직 메모가 없어요. '메모'나 '아이디어'로 시작해서 말하거나 적으면 메모로 남아요."
+      : notesOnly
+        ? '찾는 메모가 없어요.'
+        : '찾는 기록이 없어요.'
     : found.length > SEARCH_LIMIT
-      ? `${found.length}건 중 최근 ${SEARCH_LIMIT}건만 보여요. 단어를 더 넣어 좁혀 보세요.`
-      : `${found.length}건`;
+      ? `${what}${found.length}건 중 최근 ${SEARCH_LIMIT}건만 보여요. 단어를 더 넣어 좁혀 보세요.`
+      : `${what}${found.length}건`;
   els.searchResults.replaceChildren(
     ...found.slice(0, SEARCH_LIMIT).map((t) => renderRow(t, { terms, showDay: true }))
   );
@@ -635,6 +709,7 @@ function renderSearch() {
 
 function openSearch() {
   els.searchInput.value = '';
+  searchKind = 'all';
   renderSearch();
   if (!els.search.open) els.search.showModal();
   els.searchInput.focus();
@@ -671,15 +746,24 @@ function span(className, text) {
 }
 
 function renderItem(item, day) {
+  const note = isNote(item);
   const li = document.createElement('li');
-  li.className = 'item' + (item.done ? ' done' : '');
+  li.className = 'item' + (note ? ' kind-note' : item.done ? ' done' : '');
   li.dataset.id = item.id;
 
-  const check = document.createElement('input');
-  check.type = 'checkbox';
-  check.className = 'check';
-  check.checked = item.done;
-  check.setAttribute('aria-label', `"${item.text}" 완료 표시`);
+  // 할 일은 체크 동그라미, 메모와 아이디어는 그림 표시
+  let lead;
+  if (note) {
+    lead = span('note-mark', '');
+    lead.setAttribute('aria-hidden', 'true');
+    lead.append(svgIcon(ICONS[item.kind]));
+  } else {
+    lead = document.createElement('input');
+    lead.type = 'checkbox';
+    lead.className = 'check';
+    lead.checked = item.done;
+    lead.setAttribute('aria-label', `"${item.text}" 완료 표시`);
+  }
 
   const body = document.createElement('div');
   body.className = 'body';
@@ -702,7 +786,8 @@ function renderItem(item, day) {
 
     const row = document.createElement('div');
     row.className = 'edit-row';
-    row.append(input, time);
+    row.append(input);
+    if (!note) row.append(time);
     body.append(row);
   } else {
     body.append(span('text', item.text));
@@ -710,6 +795,7 @@ function renderItem(item, day) {
     const meta = document.createElement('div');
     meta.className = 'meta';
 
+    if (note) meta.append(span('kind', KIND_LABEL[item.kind]));
     if (item.time) meta.append(span('when', formatClock(item.time)));
 
     if (item.done) {
@@ -736,10 +822,11 @@ function renderItem(item, day) {
 
   const actions = document.createElement('div');
   actions.className = 'actions';
-  if (!item.done) actions.append(iconButton('next', '다음 날로 옮기기'));
+  if (note) actions.append(iconButton('task', '할 일로 바꾸기'));
+  else if (!item.done) actions.append(iconButton('next', '다음 날로 옮기기'));
   actions.append(iconButton('edit', '수정'), iconButton('delete', '삭제'));
 
-  li.append(check, body, actions);
+  li.append(lead, body, actions);
   return li;
 }
 
@@ -810,11 +897,14 @@ function render() {
   // 목록
   els.remainingList.replaceChildren(...data.remaining.map((t) => renderItem(t, viewDay)));
   els.doneList.replaceChildren(...data.done.map((t) => renderItem(t, viewDay)));
+  els.notesList.replaceChildren(...data.notes.map((t) => renderItem(t, viewDay)));
   els.remainingCount.textContent = data.remaining.length;
   els.doneCount.textContent = data.done.length;
+  els.notesCount.textContent = data.notes.length;
   els.remainingSection.hidden = data.remaining.length === 0;
   els.doneSection.hidden = data.done.length === 0;
-  els.empty.hidden = total > 0;
+  els.notesSection.hidden = data.notes.length === 0;
+  els.empty.hidden = total + data.notes.length > 0;
 
   const editInput = els.lists.querySelector('.edit-input');
   if (editInput) {
@@ -891,7 +981,7 @@ async function runAi() {
 
   const day = viewDay;
   const data = dayData(day);
-  if (data.remaining.length + data.done.length === 0) {
+  if (data.remaining.length + data.done.length + data.notes.length === 0) {
     showToast('정리할 기록이 없어요.');
     return;
   }
@@ -905,6 +995,7 @@ async function runAi() {
       day,
       done: data.done,
       remaining: data.remaining,
+      notes: data.notes,
     });
     const text = await summarizeDay({ apiKey, prompt });
     // 요청을 보낼 때의 기록 기준으로 지문을 남긴다. 기다리는 동안 바뀐 것도 "바뀜"으로 보인다.
@@ -1045,6 +1136,14 @@ els.weekDays.addEventListener('click', (e) => {
 els.searchOpen.addEventListener('click', openSearch);
 els.searchClose.addEventListener('click', () => els.search.close());
 els.searchInput.addEventListener('input', renderSearch);
+els.searchAll.addEventListener('click', () => {
+  searchKind = 'all';
+  renderSearch();
+});
+els.searchNotes.addEventListener('click', () => {
+  searchKind = 'note';
+  renderSearch();
+});
 els.search.addEventListener('click', (e) => {
   if (e.target === els.search) {
     els.search.close(); // 바깥(배경)을 누르면 닫기
@@ -1109,6 +1208,9 @@ els.lists.addEventListener('click', (e) => {
     case 'next':
       moveToNextDay(id);
       break;
+    case 'task':
+      turnIntoTask(id);
+      break;
     case 'edit':
       editingId = id;
       render();
@@ -1130,7 +1232,7 @@ function saveEditFrom(field) {
   saveEdit(
     li.dataset.id,
     li.querySelector('.edit-input').value.trim(),
-    store.validTime(li.querySelector('.edit-time').value.slice(0, 5))
+    store.validTime((li.querySelector('.edit-time')?.value || '').slice(0, 5)) // 메모에는 시각 칸이 없다
   );
 }
 

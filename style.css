@@ -415,6 +415,27 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   .item:focus-within .actions { opacity: 1; }
 }
 
+/* 메모 · 아이디어 */
+.note-mark { flex: none; display: grid; place-content: center; width: 24px; height: 24px; color: var(--accent); }
+.note-mark svg { width: 18px; height: 18px; }
+.row .note-mark { width: 18px; height: 18px; margin-top: 3px; }
+.row .note-mark svg { width: 16px; height: 16px; }
+.meta .kind {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.cal-note {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.search-filter { flex: none; align-self: flex-start; margin: 10px 12px 0; }
+
 /* 달력 */
 .calendar {
   margin-top: 16px;

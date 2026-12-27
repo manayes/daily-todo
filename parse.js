@@ -27,6 +27,22 @@ export function looksDone(text) {
   return Boolean(m) && endsWithSsang(m[1]) && !NOT_PAST.has(m[1]);
 }
 
+// ---------- 메모 · 아이디어 ----------
+
+const NOTE_WORDS = { 아이디어: 'idea', 메모: 'memo' };
+// "아이디어 …", "메모: …", "아이디어는 …". "메모지 사기"처럼 붙여 쓴 말은 해당하지 않는다.
+const NOTE_PREFIX = /^(아이디어|메모)(?:는|은)?[\s:,-]+(?=\S)/;
+
+/**
+ * "아이디어"나 "메모"로 시작하는 문장이면 종류와 나머지 글을 돌려준다. 아니면 null.
+ * @returns {{ kind: 'idea'|'memo', text: string } | null}
+ */
+export function splitNote(raw) {
+  const text = raw.replace(/\s+/g, ' ').trim();
+  const m = text.match(NOTE_PREFIX);
+  return m ? { kind: NOTE_WORDS[m[1]], text: text.slice(m[0].length).trim() } : null;
+}
+
 // ---------- 날짜 · 시각 표현 ----------
 
 const DAY_WORDS = { 그저께: -2, 그제: -2, 엊그제: -2, 어제: -1, 오늘: 0, 내일: 1, 모레: 2, 내일모레: 2, 글피: 3 };
@@ -188,11 +204,15 @@ function clock(period, hour, minute) {
  * @param {string} raw 말하거나 적은 문장
  * @param {string} baseDay 날짜 표현이 없을 때 넣을 날 (지금 보고 있는 날)
  * @param {Date} [now] 기준 시각 (시험용)
- * @returns {{ text: string, day: string, done: boolean, time: string|null }}
+ * @returns {{ text: string, day: string, done: boolean, time: string|null, kind: 'idea'|'memo'|null }}
  */
 export function interpret(raw, baseDay, now = new Date()) {
   const original = raw.replace(/\s+/g, ' ').trim();
   const today = dayKey(now);
+
+  // 메모와 아이디어는 적은 그대로 둔다. 안에 나오는 날짜나 시각은 내용의 일부다.
+  const note = splitNote(original);
+  if (note) return { text: note.text, day: baseDay, done: false, time: null, kind: note.kind };
 
   // 1) 문장 맨 앞에서 날짜·시각 표현을 차례로 떼어 낸다.
   let rest = original;
@@ -234,7 +254,9 @@ export function interpret(raw, baseDay, now = new Date()) {
 
   // 날짜·시각만 있고 내용이 없으면 읽지 않은 것으로 한다.
   const text = rest.trim();
-  if (!text) return { text: original, day: baseDay, done: baseDay <= today && looksDone(original), time: null };
+  if (!text) {
+    return { text: original, day: baseDay, done: baseDay <= today && looksDone(original), time: null, kind: null };
+  }
 
   // 2) 지난 일인지에 따라 날짜를 정한다.
   const past = looksDone(text);
@@ -244,5 +266,5 @@ export function interpret(raw, baseDay, now = new Date()) {
   if (!time) time = findTime(text);
 
   // 앞날의 일은 끝났을 수 없다.
-  return { text, day, done: day <= today && past, time };
+  return { text, day, done: day <= today && past, time, kind: null };
 }

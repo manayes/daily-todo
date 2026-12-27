@@ -71,6 +71,10 @@
         <h2>남은 일 <span class="count" id="remaining-count"></span></h2>
         <ul class="list" id="remaining-list"></ul>
       </section>
+      <section class="group" id="notes-section" hidden>
+        <h2>메모 <span class="count" id="notes-count"></span></h2>
+        <ul class="list" id="notes-list"></ul>
+      </section>
       <section class="group" id="done-section" hidden>
         <h2>한 일 <span class="count" id="done-count"></span></h2>
         <ul class="list" id="done-list"></ul>
@@ -101,7 +105,7 @@
         </div>
         <div class="cal-grid" id="cal-grid"></div>
         <p class="cal-legend">
-          <span><span class="cal-rem">1</span> 남은 일 &nbsp; <span class="cal-done">✓1</span> 한 일</span>
+          <span><span class="cal-rem">1</span> 남은 일 &nbsp; <span class="cal-done">✓1</span> 한 일 &nbsp; <span class="cal-note"></span> 메모</span>
           <span id="month-note"></span>
         </p>
       </section>
@@ -150,6 +154,10 @@
       <button class="round-btn" id="search-close" type="button" aria-label="닫기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
+    </div>
+    <div class="seg search-filter" role="group" aria-label="찾을 종류">
+      <button class="seg-btn" id="search-all" type="button" aria-pressed="true">전체</button>
+      <button class="seg-btn" id="search-notes" type="button" aria-pressed="false">메모 · 아이디어</button>
     </div>
     <p class="search-note" id="search-note" aria-live="polite"></p>
     <ul class="list rows" id="search-results" hidden></ul>

@@ -12,6 +12,7 @@ const SYSTEM = [
   '기록 상당수는 음성 인식으로 들어와서 오타나 끊긴 문장이 섞여 있을 수 있습니다. 뜻을 헤아려 자연스러운 문장으로 다듬되, 기록에 없는 일을 지어내지는 마세요.',
   '결과는 휴대폰 화면에 일반 텍스트 그대로 표시됩니다. 마크다운 기호(#, *, - 등) 없이 짧은 문단과 줄바꿈만 쓰고, 휴대폰 한 화면 안팎의 분량으로 써 주세요.',
   '하루를 한두 문장으로 요약한 다음, 끝낸 일, 남은 일과 다음에 먼저 하면 좋을 일을 차례로 적어 주세요. 해당하는 내용이 없는 부분은 건너뛰어도 됩니다.',
+  '메모와 아이디어는 할 일이 아닙니다. 끝낸 일이나 남은 일에 섞지 말고, 있으면 마지막에 따로 짧게 정리해 주세요.',
 ].join('\n');
 
 let sdkPromise;
@@ -30,7 +31,7 @@ const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '
 const time = (ms) => timeFormat.format(new Date(ms));
 
 /** 하루 기록을 모델에게 보낼 글로 만든다. */
-export function buildDayPrompt({ dayLabel, day, done, remaining }) {
+export function buildDayPrompt({ dayLabel, day, done, remaining, notes = [] }) {
   const lines = [`날짜: ${dayLabel}`, ''];
 
   lines.push(`끝낸 일 (${done.length}건)`);
@@ -44,6 +45,11 @@ export function buildDayPrompt({ dayLabel, day, done, remaining }) {
   for (const t of remaining) {
     const late = t.day < day ? ` (${t.day}부터 밀림)` : '';
     lines.push(`- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${late}`);
+  }
+
+  if (notes.length) {
+    lines.push('', `메모 · 아이디어 (${notes.length}건)`);
+    for (const t of notes) lines.push(`- [${t.kind === 'idea' ? '아이디어' : '메모'}] ${t.text}`);
   }
 
   lines.push('', '위 기록으로 이 날을 정리해 주세요.');
