@@ -548,6 +548,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .switch-row input:checked::after { transform: translateX(20px); }
 .switch-row input:disabled { opacity: .5; cursor: not-allowed; }
 
+.sync-state { font-size: 14px; overflow-wrap: anywhere; }
+.sync-actions { display: flex; gap: 8px; margin-top: 10px; }
+.sync-actions:not(:has(button:not([hidden]))) { display: none; }
+
 .steps { padding-left: 20px; font-size: 14px; }
 .steps li + li { margin-top: 4px; }
 

@@ -74,7 +74,7 @@ export function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
-function normalize(raw) {
+export function normalizeItem(raw) {
   if (!raw || typeof raw.text !== 'string' || !raw.text.trim()) return null;
   const createdAt = Number(raw.createdAt) || Date.now();
   // v1 항목은 마감일(due)이 있으면 그 날, 없으면 만든 날에 둔다.
@@ -99,7 +99,7 @@ export function loadItems() {
   let raw = read(KEYS.items, null);
   if (!Array.isArray(raw)) raw = read(KEYS.legacyItems, []);
   if (!Array.isArray(raw)) return [];
-  return raw.map(normalize).filter(Boolean);
+  return raw.map(normalizeItem).filter(Boolean);
 }
 
 export function saveItems(items) {

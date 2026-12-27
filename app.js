@@ -2,6 +2,7 @@ import * as store from './store.js';
 import { interpret } from './parse.js';
 import * as voice from './voice.js';
 import { buildDayPrompt, summarizeDay } from './ai.js';
+import * as sync from './sync.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -47,6 +48,9 @@ const els = {
   apiKey: $('api-key'),
   keyState: $('key-state'),
   keyClear: $('key-clear'),
+  syncState: $('sync-state'),
+  syncSignin: $('sync-signin'),
+  syncSignout: $('sync-signout'),
 };
 
 const ICONS = {
@@ -79,6 +83,8 @@ let session = null; // 진행 중인 음성 듣기
 let toastTimer = 0;
 let hiddenAt = 0;
 let installEvent = null;
+let syncStatus = { configured: sync.configured, ready: false, user: null, remembered: false };
+let syncBusy = false;
 
 const autoListenOn = () => voice.supported && (settings.autoListen ?? standalone);
 
@@ -132,8 +138,11 @@ function summaryNote(data, day) {
 
 const find = (id) => items.find((t) => t.id === id);
 
+const itemsById = () => Object.fromEntries(items.map((t) => [t.id, t]));
+
 function commit() {
   store.saveItems(items);
+  sync.push('items', itemsById());
   render();
 }
 
@@ -433,6 +442,7 @@ async function runAi() {
     const text = await summarizeDay({ apiKey, prompt });
     summaries[day] = { text, at: Date.now() };
     store.saveSummaries(summaries);
+    sync.push('summaries', summaries);
   } catch (err) {
     showToast(err?.message || 'AI 정리에 실패했어요.');
   } finally {
@@ -460,7 +470,50 @@ function openSettings(keyMessage) {
       : '';
   els.apiKey.value = '';
   renderKeyState(keyMessage);
+  renderSyncState();
   if (!els.settings.open) els.settings.showModal();
+}
+
+// ---------- 동기화 ----------
+
+function renderSyncState(message) {
+  const s = syncStatus;
+  let text;
+  if (!s.configured) {
+    text = '아직 동기화가 설정되지 않았어요. 기록은 이 기기에만 저장돼요.';
+  } else if (s.user) {
+    const who = s.user.email || s.user.name || 'Google 계정';
+    text = s.error
+      ? `${who}로 로그인됨 · 동기화에 문제가 있어요 (${s.error}).`
+      : `${who}로 로그인됨 · 기록이 자동으로 저장돼요.`;
+  } else if (s.offline && s.remembered) {
+    text = '지금은 오프라인이에요. 연결되면 그동안의 기록을 올려요.';
+  } else if (s.offline) {
+    text = '지금은 오프라인이라 로그인할 수 없어요.';
+  } else {
+    text = '로그인하지 않았어요. 기록은 이 기기에만 저장돼요.';
+  }
+  els.syncState.textContent = message || text;
+  els.syncSignin.hidden = !s.configured || Boolean(s.user);
+  els.syncSignout.hidden = !s.user;
+  els.syncSignin.disabled = syncBusy;
+}
+
+function applyRemote(kind, remote) {
+  if (kind === 'items') {
+    items = Object.values(remote)
+      .map(store.normalizeItem)
+      .filter(Boolean)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    store.saveItems(items);
+  } else {
+    summaries = Object.fromEntries(
+      Object.entries(remote).filter(([, v]) => v && typeof v.text === 'string')
+    );
+    store.saveSummaries(summaries);
+  }
+  // 고치는 중인 입력칸을 다시 그려 지우지 않는다. 다음 그리기 때 반영된다.
+  if (!editingId) render();
 }
 
 // ---------- 이벤트 ----------
@@ -578,6 +631,21 @@ els.keyClear.addEventListener('click', () => {
   renderKeyState();
 });
 
+els.syncSignin.addEventListener('click', async () => {
+  syncBusy = true;
+  renderSyncState('로그인 창을 여는 중…');
+  try {
+    await sync.signIn();
+    syncBusy = false;
+    renderSyncState();
+  } catch (err) {
+    syncBusy = false;
+    renderSyncState(err?.message || '로그인하지 못했어요.');
+  }
+});
+
+els.syncSignout.addEventListener('click', () => sync.signOutUser());
+
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   installEvent = e;
@@ -615,6 +683,15 @@ document.addEventListener('visibilitychange', () => {
 // ---------- 시작 ----------
 
 render();
+
+sync.start({
+  getLocal: (kind) => (kind === 'items' ? itemsById() : summaries),
+  onRemote: applyRemote,
+  onStatus(next) {
+    syncStatus = next;
+    if (!syncBusy) renderSyncState();
+  },
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
