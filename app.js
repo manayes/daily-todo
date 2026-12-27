@@ -23,6 +23,8 @@ const els = {
   aiResult: $('ai-result'),
   aiBtn: $('ai-btn'),
   aiMeta: $('ai-meta'),
+  aiClear: $('ai-clear'),
+  aiStale: $('ai-stale'),
   lists: $('lists'),
   remainingSection: $('remaining-section'),
   remainingCount: $('remaining-count'),
@@ -67,6 +69,9 @@ const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '
 const formatDay = (day) => dateFormat.format(store.parseDay(day));
 const formatShortDay = (day) => shortDateFormat.format(store.parseDay(day));
 const formatTime = (ms) => timeFormat.format(new Date(ms));
+/** 정리한 시각. 그 날이 아닌 다른 날에 정리했으면 날짜도 붙인다. */
+const formatSummaryTime = (ms, day) =>
+  store.dayKey(new Date(ms)) === day ? formatTime(ms) : `${formatShortDay(store.dayKey(new Date(ms)))} ${formatTime(ms)}`;
 
 /** 홈 화면에 설치한 앱으로 열렸는지. */
 const standalone =
@@ -105,6 +110,23 @@ function dayData(day) {
   const recorded = items.filter((t) => store.dayKey(new Date(t.createdAt)) === day);
 
   return { remaining, done, recorded };
+}
+
+/**
+ * 그 날 기록의 지문. AI 정리를 만든 뒤 기록이 바뀌었는지 알아보는 데 쓴다.
+ * 그 날 끝낸 일과, 그 날 몫으로 남아 있던 일만 본다. 다음 날 이후에 끝낸 일은
+ * 여전히 "그 날에는 남아 있던 일"로 쳐서, 지난 날의 정리가 괜히 낡아 보이지 않게 한다.
+ */
+function daySignature(day) {
+  const lines = [];
+  for (const t of items) {
+    const doneOn = t.done ? store.doneDay(t) : null;
+    if (doneOn === day) lines.push(`d|${t.id}|${t.text}`);
+    else if (t.day === day && (!t.done || doneOn > day)) lines.push(`r|${t.id}|${t.text}`);
+  }
+  let hash = 5381;
+  for (const ch of lines.sort().join('\n')) hash = (hash * 33 + ch.codePointAt(0)) >>> 0;
+  return `${lines.length}-${hash.toString(36)}`;
 }
 
 function relativeLabel(day) {
@@ -339,7 +361,10 @@ function render() {
   els.aiResult.hidden = !summary;
   els.aiBtn.disabled = Boolean(aiBusyDay);
   els.aiBtn.textContent = busy ? '정리하는 중…' : summary ? '다시 정리하기' : 'AI로 정리하기';
-  els.aiMeta.textContent = summary && !busy ? `${formatTime(summary.at)}에 정리함` : '';
+  els.aiMeta.textContent = summary && !busy ? `${formatSummaryTime(summary.at, viewDay)}에 정리함` : '';
+  els.aiClear.hidden = !summary || busy;
+  // 지문 없이 저장된 예전 정리는 바뀌었는지 알 수 없으므로 표시하지 않는다.
+  els.aiStale.hidden = !summary || busy || !summary.sig || summary.sig === daySignature(viewDay);
 
   // 목록
   els.remainingList.replaceChildren(...data.remaining.map((t) => renderItem(t, viewDay)));
@@ -430,6 +455,7 @@ async function runAi() {
     return;
   }
 
+  const sig = daySignature(day);
   aiBusyDay = day;
   render();
   try {
@@ -440,15 +466,38 @@ async function runAi() {
       remaining: data.remaining,
     });
     const text = await summarizeDay({ apiKey, prompt });
-    summaries[day] = { text, at: Date.now() };
-    store.saveSummaries(summaries);
-    sync.push('summaries', summaries);
+    // 요청을 보낼 때의 기록 기준으로 지문을 남긴다. 기다리는 동안 바뀐 것도 "바뀜"으로 보인다.
+    summaries[day] = { text, at: Date.now(), sig };
+    commitSummaries();
   } catch (err) {
     showToast(err?.message || 'AI 정리에 실패했어요.');
   } finally {
     aiBusyDay = null;
     render();
   }
+}
+
+function commitSummaries() {
+  store.saveSummaries(summaries);
+  sync.push('summaries', summaries);
+  render();
+}
+
+function clearSummary() {
+  const day = viewDay;
+  const removed = summaries[day];
+  if (!removed || aiBusyDay) return;
+  delete summaries[day];
+  commitSummaries();
+  showToast('정리를 지웠어요', {
+    label: '되돌리기',
+    run() {
+      // 그 사이에 새로 정리했다면 새 글을 덮어쓰지 않는다.
+      if (summaries[day]) return;
+      summaries[day] = removed;
+      commitSummaries();
+    },
+  });
 }
 
 // ---------- 설정 ----------
@@ -555,6 +604,7 @@ els.listen.addEventListener('click', (e) => {
 });
 
 els.aiBtn.addEventListener('click', runAi);
+els.aiClear.addEventListener('click', clearSummary);
 
 const idOf = (target) => target.closest('.item')?.dataset.id;
 
