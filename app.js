@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { interpret, splitNote } from './parse.js';
 import * as voice from './voice.js';
-import { buildDayPrompt, summarizeDay } from './ai.js';
+import { buildDayPrompt, buildWeekPrompt, summarizeDay, summarizeWeek } from './ai.js';
 import * as sync from './sync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +36,11 @@ const els = {
   weekNote: $('week-note'),
   weekDays: $('week-days'),
   weekEmpty: $('week-empty'),
+  weekAiResult: $('week-ai-result'),
+  weekAiBtn: $('week-ai-btn'),
+  weekAiMeta: $('week-ai-meta'),
+  weekAiClear: $('week-ai-clear'),
+  weekAiStale: $('week-ai-stale'),
   viewMonthBtn: $('view-month'),
   monthView: $('month-view'),
   calGrid: $('cal-grid'),
@@ -161,7 +166,7 @@ let viewDay = lastToday;
 let viewMode = 'day'; // 'day' | 'week' | 'month'
 let searchKind = 'all'; // 'all' | 'note'
 let editingId = null;
-let aiBusyDay = null;
+let aiBusyDay = null; // 정리 중인 날('YYYY-MM-DD') 또는 주('week-YYYY-MM-DD')
 let session = null; // 진행 중인 음성 듣기
 let toastTimer = 0;
 let hiddenAt = 0;
@@ -453,6 +458,24 @@ function weekData(start) {
   };
 }
 
+/** 한 주 정리를 저장하는 이름. 하루 정리(날짜)와 같은 곳에 둔다. */
+const weekKey = (start) => `week-${start}`;
+
+/** 그 주 기록의 지문. 주간 AI 정리를 만든 뒤 기록이 바뀌었는지 알아보는 데 쓴다. */
+function weekSignature(data) {
+  const body = (t) => `${t.id}|${t.text}${t.time ? `|${t.time}` : ''}`;
+  const lines = [];
+  for (const d of data.days) {
+    for (const t of d.done) lines.push(`d|${d.day}|${body(t)}`);
+    for (const t of d.remaining) lines.push(`r|${body(t)}`);
+    for (const t of d.notes) lines.push(`n|${body(t)}`);
+  }
+  for (const t of data.carried) lines.push(`c|${body(t)}`);
+  let hash = 5381;
+  for (const ch of lines.sort().join('\n')) hash = (hash * 33 + ch.codePointAt(0)) >>> 0;
+  return `${lines.length}-${hash.toString(36)}`;
+}
+
 function weekNote(data) {
   const parts = [];
   if (data.done + data.remaining > 0 && data.remaining === 0) parts.push('모두 끝냈어요');
@@ -557,6 +580,19 @@ function renderWeek() {
 
   els.weekDays.replaceChildren(...groups);
   els.weekEmpty.hidden = groups.length > 0;
+
+  // 한 주 AI 정리
+  const key = weekKey(start);
+  const summary = summaries[key];
+  const busy = aiBusyDay === key;
+  els.weekAiResult.textContent = summary ? summary.text : '';
+  els.weekAiResult.hidden = !summary;
+  els.weekAiBtn.disabled = Boolean(aiBusyDay);
+  els.weekAiBtn.textContent = busy ? '정리하는 중…' : summary ? '다시 정리하기' : 'AI로 한 주 정리하기';
+  els.weekAiMeta.textContent =
+    summary && !busy ? `${formatSummaryTime(summary.at, store.dayKey())}에 정리함` : '';
+  els.weekAiClear.hidden = !summary || busy;
+  els.weekAiStale.hidden = !summary || busy || !summary.sig || summary.sig === weekSignature(data);
 }
 
 // ---------- 달력 ----------
@@ -974,37 +1010,25 @@ function startListening({ auto = false } = {}) {
 
 // ---------- AI 정리 ----------
 
-async function runAi() {
-  if (aiBusyDay) return;
-
+/** 저장된 API 키. 없으면 설정을 열어 넣게 하고 null을 돌려준다. */
+function requireApiKey() {
   const apiKey = store.getApiKey();
-  if (!apiKey) {
-    openSettings('AI 정리를 쓰려면 먼저 Claude API 키를 넣어 주세요.');
-    els.apiKey.focus();
-    return;
-  }
+  if (apiKey) return apiKey;
+  openSettings('AI 정리를 쓰려면 먼저 Claude API 키를 넣어 주세요.');
+  els.apiKey.focus();
+  return null;
+}
 
-  const day = viewDay;
-  const data = dayData(day);
-  if (data.remaining.length + data.done.length + data.notes.length === 0) {
-    showToast('정리할 기록이 없어요.');
-    return;
-  }
-
-  const sig = daySignature(day);
-  aiBusyDay = day;
+/**
+ * 정리를 요청해서 key(날짜 또는 주) 아래에 저장한다.
+ * sig는 요청을 보낼 때의 기록 지문이다. 기다리는 동안 바뀐 것도 "바뀜"으로 보인다.
+ */
+async function requestSummary({ key, sig, apiKey, prompt, summarize }) {
+  aiBusyDay = key;
   render();
   try {
-    const prompt = buildDayPrompt({
-      dayLabel: formatDay(day),
-      day,
-      done: data.done,
-      remaining: data.remaining,
-      notes: data.notes,
-    });
-    const text = await summarizeDay({ apiKey, prompt });
-    // 요청을 보낼 때의 기록 기준으로 지문을 남긴다. 기다리는 동안 바뀐 것도 "바뀜"으로 보인다.
-    summaries[day] = { text, at: Date.now(), sig };
+    const text = await summarize({ apiKey, prompt });
+    summaries[key] = { text, at: Date.now(), sig };
     commitSummaries();
   } catch (err) {
     showToast(err?.message || 'AI 정리에 실패했어요.');
@@ -1014,14 +1038,71 @@ async function runAi() {
   }
 }
 
+function runAi() {
+  if (aiBusyDay) return;
+  const apiKey = requireApiKey();
+  if (!apiKey) return;
+
+  const day = viewDay;
+  const data = dayData(day);
+  if (data.remaining.length + data.done.length + data.notes.length === 0) {
+    showToast('정리할 기록이 없어요.');
+    return;
+  }
+
+  requestSummary({
+    key: day,
+    sig: daySignature(day),
+    apiKey,
+    prompt: buildDayPrompt({
+      dayLabel: formatDay(day),
+      day,
+      done: data.done,
+      remaining: data.remaining,
+      notes: data.notes,
+    }),
+    summarize: summarizeDay,
+  });
+}
+
+function runWeekAi() {
+  if (aiBusyDay) return;
+  const apiKey = requireApiKey();
+  if (!apiKey) return;
+
+  const start = store.weekStart(viewDay);
+  const end = store.addDays(start, 6);
+  const today = store.dayKey();
+  const data = weekData(start);
+  const days = data.days.filter((d) => d.done.length + d.remaining.length + d.notes.length > 0);
+  if (days.length + data.carried.length === 0) {
+    showToast('정리할 기록이 없어요.');
+    return;
+  }
+
+  requestSummary({
+    key: weekKey(start),
+    sig: weekSignature(data),
+    apiKey,
+    prompt: buildWeekPrompt({
+      rangeLabel: formatWeekRange(start),
+      state: today > end ? 'past' : today < start ? 'future' : 'current',
+      todayLabel: formatDay(today),
+      days: days.map((d) => ({ ...d, label: formatDay(d.day) })),
+      carried: data.carried,
+    }),
+    summarize: summarizeWeek,
+  });
+}
+
 function commitSummaries() {
   store.saveSummaries(summaries);
   sync.push('summaries', summaries);
   render();
 }
 
-function clearSummary() {
-  const day = viewDay;
+/** key(날짜 또는 주)의 정리를 지운다. */
+function clearSummary(day) {
   const removed = summaries[day];
   if (!removed || aiBusyDay) return;
   delete summaries[day];
@@ -1194,7 +1275,9 @@ els.listen.addEventListener('click', (e) => {
 });
 
 els.aiBtn.addEventListener('click', runAi);
-els.aiClear.addEventListener('click', clearSummary);
+els.aiClear.addEventListener('click', () => clearSummary(viewDay));
+els.weekAiBtn.addEventListener('click', runWeekAi);
+els.weekAiClear.addEventListener('click', () => clearSummary(weekKey(store.weekStart(viewDay))));
 
 const idOf = (target) => target.closest('.item')?.dataset.id;
 

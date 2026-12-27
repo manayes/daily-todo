@@ -97,6 +97,15 @@
         </dl>
         <div class="progress" aria-hidden="true"><div class="progress-bar" id="week-progress"></div></div>
         <p class="summary-note" id="week-note"></p>
+        <div class="ai">
+          <p class="ai-result" id="week-ai-result" hidden></p>
+          <div class="ai-row">
+            <button class="ai-btn" id="week-ai-btn" type="button">AI로 한 주 정리하기</button>
+            <span class="ai-meta" id="week-ai-meta"></span>
+            <button class="text-btn ai-clear" id="week-ai-clear" type="button" hidden>정리 지우기</button>
+          </div>
+          <p class="ai-stale" id="week-ai-stale" hidden>정리한 뒤로 이 주의 기록이 바뀌었어요. 다시 정리하면 지금 기록으로 새로 써요.</p>
+        </div>
       </section>
       <div id="week-days"></div>
       <p class="empty" id="week-empty" hidden>이 주의 기록이 없어요.</p>
@@ -249,7 +258,7 @@
       <h3>찾기와 AI 정리</h3>
       <ul class="tips">
         <li><strong>기록 검색</strong>: 단어를 띄어 쓰면 모두 들어 있는 기록만 나와요.</li>
-        <li><strong>AI로 정리하기</strong>: 그 날 기록을 글로 정리해요. 설정에 Claude API 키를 넣어야 쓸 수 있어요.</li>
+        <li><strong>AI로 정리하기</strong>: 하루 화면에서는 그 날을, 주간 화면에서는 한 주를 묶어 글로 정리해요. 설정에 Claude API 키를 넣어야 쓸 수 있어요.</li>
       </ul>
     </section>
 

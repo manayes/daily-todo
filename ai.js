@@ -1,4 +1,4 @@
-// 하루 기록을 Claude로 요약한다. 사용자가 버튼을 눌렀을 때만 호출된다.
+// 하루 또는 한 주의 기록을 Claude로 요약한다. 사용자가 버튼을 눌렀을 때만 호출된다.
 //
 // 이 앱은 서버가 없어서 브라우저에서 API를 직접 부른다. API 키는 사용자가
 // 설정 화면에 직접 넣고, 이 기기의 localStorage에만 저장되며,
@@ -7,12 +7,27 @@
 const SDK_URL = 'https://esm.sh/@anthropic-ai/sdk@1.25.0';
 const MODEL = 'claude-opus-5-6';
 
+const VOICE_NOTE =
+  '기록 상당수는 음성 인식으로 들어와서 오타나 끊긴 문장이 섞여 있을 수 있습니다. 뜻을 헤아려 자연스러운 문장으로 다듬되, 기록에 없는 일을 지어내지는 마세요.';
+const NOTES_NOTE =
+  '메모와 아이디어는 할 일이 아닙니다. 끝낸 일이나 남은 일에 섞지 말고, 있으면 마지막에 따로 짧게 정리해 주세요.';
+
 const SYSTEM = [
   '당신은 사용자가 하루 동안 말하거나 적어 둔 할 일 기록을 정리해 주는 도우미입니다.',
-  '기록 상당수는 음성 인식으로 들어와서 오타나 끊긴 문장이 섞여 있을 수 있습니다. 뜻을 헤아려 자연스러운 문장으로 다듬되, 기록에 없는 일을 지어내지는 마세요.',
+  VOICE_NOTE,
   '결과는 휴대폰 화면에 일반 텍스트 그대로 표시됩니다. 마크다운 기호(#, *, - 등) 없이 짧은 문단과 줄바꿈만 쓰고, 휴대폰 한 화면 안팎의 분량으로 써 주세요.',
   '하루를 한두 문장으로 요약한 다음, 끝낸 일, 남은 일과 다음에 먼저 하면 좋을 일을 차례로 적어 주세요. 해당하는 내용이 없는 부분은 건너뛰어도 됩니다.',
-  '메모와 아이디어는 할 일이 아닙니다. 끝낸 일이나 남은 일에 섞지 말고, 있으면 마지막에 따로 짧게 정리해 주세요.',
+  NOTES_NOTE,
+].join('\n');
+
+const WEEK_SYSTEM = [
+  '당신은 사용자가 한 주 동안 말하거나 적어 둔 할 일 기록을 정리해 주는 도우미입니다.',
+  VOICE_NOTE,
+  '결과는 휴대폰 화면에 일반 텍스트 그대로 표시됩니다. 마크다운 기호(#, *, - 등) 없이 짧은 문단과 줄바꿈만 쓰고, 휴대폰 한두 화면 분량으로 써 주세요.',
+  '한 주를 두세 문장으로 요약한 다음, 끝낸 일을 날짜순으로 늘어놓지 말고 비슷한 일끼리 묶어서 적어 주세요. 이어서 아직 남은 일과 여러 날 밀린 일, 다음에 먼저 하면 좋을 일을 차례로 적어 주세요. 해당하는 내용이 없는 부분은 건너뛰어도 됩니다.',
+  '기록에서 드러나는 흐름(예: 특정 요일에 일이 몰림, 같은 일이 계속 밀림)이 있으면 한두 문장으로 짚어 주세요. 기록만으로 알 수 없는 것은 추측하지 마세요.',
+  '주가 아직 진행 중이면 지금까지의 기록만으로 정리하고, 남은 날에 먼저 할 일을 알려 주세요.',
+  NOTES_NOTE,
 ].join('\n');
 
 let sdkPromise;
@@ -56,11 +71,70 @@ export function buildDayPrompt({ dayLabel, day, done, remaining, notes = [] }) {
   return lines.join('\n');
 }
 
+const itemLine = (t) => `- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}`;
+
+/**
+ * 한 주 기록을 모델에게 보낼 글로 만든다.
+ * @param {{
+ *   rangeLabel: string,
+ *   state: 'past'|'current'|'future',
+ *   todayLabel: string,
+ *   days: { label: string, done: object[], remaining: object[], notes: object[] }[],
+ *   carried: object[],
+ * }} week days에는 기록이 있는 날만 넣는다.
+ */
+export function buildWeekPrompt({ rangeLabel, state, todayLabel, days, carried }) {
+  const lines = [`기간: ${rangeLabel} (월요일 ~ 일요일)`];
+  lines.push(
+    state === 'current'
+      ? `상태: 아직 진행 중인 주입니다. 오늘은 ${todayLabel}입니다.`
+      : state === 'future'
+        ? `상태: 아직 시작하지 않은 주입니다. 오늘은 ${todayLabel}입니다.`
+        : '상태: 이미 지난 주입니다.'
+  );
+
+  let done = 0;
+  let remaining = 0;
+  let notes = 0;
+  for (const d of days) {
+    lines.push('', `[${d.label}]`);
+    if (d.done.length) {
+      lines.push('끝낸 일');
+      for (const t of d.done) lines.push(itemLine(t));
+    }
+    if (d.remaining.length) {
+      lines.push('남은 일');
+      for (const t of d.remaining) lines.push(itemLine(t));
+    }
+    if (d.notes.length) {
+      lines.push('메모 · 아이디어');
+      for (const t of d.notes) lines.push(`- [${t.kind === 'idea' ? '아이디어' : '메모'}] ${t.text}`);
+    }
+    done += d.done.length;
+    remaining += d.remaining.length;
+    notes += d.notes.length;
+  }
+
+  if (carried.length) {
+    lines.push('', `이전 주부터 밀린 일 (${carried.length}건)`);
+    for (const t of carried) lines.push(`${itemLine(t)} (${t.day}부터 밀림)`);
+  }
+
+  lines.push('', `합계: 끝낸 일 ${done}건, 남은 일 ${remaining}건, 메모 · 아이디어 ${notes}건`);
+  lines.push('', '위 기록으로 이 한 주를 정리해 주세요.');
+  return lines.join('\n');
+}
+
 /**
  * @param {{ apiKey: string, prompt: string }} args
  * @returns {Promise<string>} 정리된 글
  */
-export async function summarizeDay({ apiKey, prompt }) {
+export const summarizeDay = (args) => summarize({ ...args, system: SYSTEM });
+
+/** 한 주 정리. buildWeekPrompt로 만든 글을 넘긴다. */
+export const summarizeWeek = (args) => summarize({ ...args, system: WEEK_SYSTEM });
+
+async function summarize({ apiKey, prompt, system }) {
   let Anthropic;
   try {
     Anthropic = await loadSdk();
@@ -79,7 +153,7 @@ export async function summarizeDay({ apiKey, prompt }) {
       // 모델이 요청을 거절하면 서버가 다른 모델로 한 번 더 시도한다.
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: SYSTEM,
+      system,
       messages: [{ role: 'user', content: prompt }],
     });
   } catch (err) {
