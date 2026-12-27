@@ -52,6 +52,11 @@ const els = {
   searchNote: $('search-note'),
   searchResults: $('search-results'),
   searchAll: $('search-all'),
+  help: $('help'),
+  helpOpen: $('help-open'),
+  helpLink: $('help-link'),
+  helpClose: $('help-close'),
+  helpSettings: $('help-settings'),
   searchNotes: $('search-notes'),
   notesSection: $('notes-section'),
   notesCount: $('notes-count'),
@@ -1255,6 +1260,22 @@ els.lists.addEventListener('focusout', (e) => {
   saveEditFrom(e.target);
 });
 
+// 사용법
+function openHelp() {
+  if (!els.help.open) els.help.showModal();
+  els.help.scrollTop = 0;
+}
+els.helpOpen.addEventListener('click', openHelp);
+els.helpLink.addEventListener('click', openHelp);
+els.helpClose.addEventListener('click', () => els.help.close());
+els.help.addEventListener('click', (e) => {
+  if (e.target === els.help) els.help.close(); // 바깥(배경)을 누르면 닫기
+});
+els.helpSettings.addEventListener('click', () => {
+  els.help.close();
+  openSettings();
+});
+
 // 설정
 els.settingsBtn.addEventListener('click', () => openSettings());
 els.settingsClose.addEventListener('click', () => els.settings.close());
@@ -1326,7 +1347,7 @@ document.addEventListener('visibilitychange', () => {
   }
   render();
 
-  if (autoListenOn() && !els.settings.open && Date.now() - hiddenAt > 1500) {
+  if (autoListenOn() && !els.settings.open && !els.help.open && Date.now() - hiddenAt > 1500) {
     startListening({ auto: true });
   }
 });
