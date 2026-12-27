@@ -9,6 +9,8 @@ const MODEL = 'claude-opus-5-6';
 
 const VOICE_NOTE =
   '기록 상당수는 음성 인식으로 들어와서 오타나 끊긴 문장이 섞여 있을 수 있습니다. 뜻을 헤아려 자연스러운 문장으로 다듬되, 기록에 없는 일을 지어내지는 마세요.';
+const PERIOD_NOTE =
+  '"기간"이 붙은 일은 여러 날에 걸친 하나의 일정입니다. 여러 날에 되풀이되어 나와도 한 가지 일로 다뤄 주세요.';
 const NOTES_NOTE =
   '메모와 아이디어는 할 일이 아닙니다. 끝낸 일이나 남은 일에 섞지 말고, 있으면 마지막에 따로 짧게 정리해 주세요.';
 
@@ -17,6 +19,7 @@ const SYSTEM = [
   VOICE_NOTE,
   '결과는 휴대폰 화면에 일반 텍스트 그대로 표시됩니다. 마크다운 기호(#, *, - 등) 없이 짧은 문단과 줄바꿈만 쓰고, 휴대폰 한 화면 안팎의 분량으로 써 주세요.',
   '하루를 한두 문장으로 요약한 다음, 끝낸 일, 남은 일과 다음에 먼저 하면 좋을 일을 차례로 적어 주세요. 해당하는 내용이 없는 부분은 건너뛰어도 됩니다.',
+  PERIOD_NOTE,
   NOTES_NOTE,
 ].join('\n');
 
@@ -27,6 +30,7 @@ const WEEK_SYSTEM = [
   '한 주를 두세 문장으로 요약한 다음, 끝낸 일을 날짜순으로 늘어놓지 말고 비슷한 일끼리 묶어서 적어 주세요. 이어서 아직 남은 일과 여러 날 밀린 일, 다음에 먼저 하면 좋을 일을 차례로 적어 주세요. 해당하는 내용이 없는 부분은 건너뛰어도 됩니다.',
   '기록에서 드러나는 흐름(예: 특정 요일에 일이 몰림, 같은 일이 계속 밀림)이 있으면 한두 문장으로 짚어 주세요. 기록만으로 알 수 없는 것은 추측하지 마세요.',
   '주가 아직 진행 중이면 지금까지의 기록만으로 정리하고, 남은 날에 먼저 할 일을 알려 주세요.',
+  PERIOD_NOTE,
   NOTES_NOTE,
 ].join('\n');
 
@@ -45,21 +49,23 @@ function loadSdk() {
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '2-digit' });
 const time = (ms) => timeFormat.format(new Date(ms));
 
+/** 기록 한 줄. 예정 시각과, 여러 날에 걸친 일정이면 기간을 붙인다. */
+const itemLine = (t) =>
+  `- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${t.endDay ? ` (기간 ${t.day} ~ ${t.endDay})` : ''}`;
+
 /** 하루 기록을 모델에게 보낼 글로 만든다. */
 export function buildDayPrompt({ dayLabel, day, done, remaining, notes = [] }) {
   const lines = [`날짜: ${dayLabel}`, ''];
 
   lines.push(`끝낸 일 (${done.length}건)`);
   if (done.length === 0) lines.push('없음');
-  for (const t of done) {
-    lines.push(`- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${t.doneAt ? ` (${time(t.doneAt)} 완료)` : ''}`);
-  }
+  for (const t of done) lines.push(`${itemLine(t)}${t.doneAt ? ` (${time(t.doneAt)} 완료)` : ''}`);
 
   lines.push('', `남은 일 (${remaining.length}건)`);
   if (remaining.length === 0) lines.push('없음');
   for (const t of remaining) {
-    const late = t.day < day ? ` (${t.day}부터 밀림)` : '';
-    lines.push(`- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}${late}`);
+    const due = t.endDay || t.day;
+    lines.push(`${itemLine(t)}${due < day ? ` (${due}부터 밀림)` : ''}`);
   }
 
   if (notes.length) {
@@ -70,8 +76,6 @@ export function buildDayPrompt({ dayLabel, day, done, remaining, notes = [] }) {
   lines.push('', '위 기록으로 이 날을 정리해 주세요.');
   return lines.join('\n');
 }
-
-const itemLine = (t) => `- ${t.text}${t.time ? ` (예정 시각 ${t.time})` : ''}`;
 
 /**
  * 한 주 기록을 모델에게 보낼 글로 만든다.
@@ -93,8 +97,9 @@ export function buildWeekPrompt({ rangeLabel, state, todayLabel, days, carried }
         : '상태: 이미 지난 주입니다.'
   );
 
-  let done = 0;
-  let remaining = 0;
+  // 기간 일정은 여러 날에 나오므로 합계에는 한 번만 센다.
+  const done = new Set();
+  const remaining = new Set();
   let notes = 0;
   for (const d of days) {
     lines.push('', `[${d.label}]`);
@@ -110,17 +115,17 @@ export function buildWeekPrompt({ rangeLabel, state, todayLabel, days, carried }
       lines.push('메모 · 아이디어');
       for (const t of d.notes) lines.push(`- [${t.kind === 'idea' ? '아이디어' : '메모'}] ${t.text}`);
     }
-    done += d.done.length;
-    remaining += d.remaining.length;
+    for (const t of d.done) done.add(t.id);
+    for (const t of d.remaining) remaining.add(t.id);
     notes += d.notes.length;
   }
 
   if (carried.length) {
     lines.push('', `이전 주부터 밀린 일 (${carried.length}건)`);
-    for (const t of carried) lines.push(`${itemLine(t)} (${t.day}부터 밀림)`);
+    for (const t of carried) lines.push(`${itemLine(t)} (${t.endDay || t.day}부터 밀림)`);
   }
 
-  lines.push('', `합계: 끝낸 일 ${done}건, 남은 일 ${remaining}건, 메모 · 아이디어 ${notes}건`);
+  lines.push('', `합계: 끝낸 일 ${done.size}건, 남은 일 ${remaining.size}건, 메모 · 아이디어 ${notes}건`);
   lines.push('', '위 기록으로 이 한 주를 정리해 주세요.');
   return lines.join('\n');
 }

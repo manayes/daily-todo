@@ -118,7 +118,7 @@
         </div>
         <div class="cal-grid" id="cal-grid"></div>
         <p class="cal-legend">
-          <span><span class="cal-rem">1</span> 남은 일 &nbsp; <span class="cal-done">✓1</span> 한 일 &nbsp; <span class="cal-note"></span> 메모</span>
+          <span><span class="cal-rem">1</span> 남은 일 &nbsp; <span class="cal-done">✓1</span> 한 일 &nbsp; <span class="cal-note"></span> 메모 &nbsp; <span class="cal-span-key"></span> 여러 날</span>
           <span id="month-note"></span>
         </p>
       </section>
@@ -127,7 +127,7 @@
           <button class="week-day-btn" id="month-day-open" type="button"></button>
           <span class="count" id="month-day-count"></span>
         </h2>
-        <ul class="list rows" id="month-day-list"></ul>
+        <ul class="list" id="month-day-list"></ul>
         <p class="empty cal-empty" id="month-day-empty" hidden>이 날의 기록이 없어요.<br>아래에 적으면 이 날에 기록돼요.</p>
       </section>
     </div>
@@ -203,6 +203,13 @@
         <div><dt>3일 뒤 발표 · 30일에 월세 송금</dt><dd>그 날짜의 할 일</dd></div>
         <div><dt>금요일 회의</dt><dd>다가오는 금요일</dd></div>
       </dl>
+      <p>날짜 두 개를 이어 말하면 여러 날에 걸친 일정이 돼요. 그 기간의 날마다 나오고 달력에는 띠로 이어져요.</p>
+      <dl class="examples">
+        <div><dt>28일부터 30일까지 출장</dt><dd>28일 ~ 30일</dd></div>
+        <div><dt>내일부터 3일간 교육</dt><dd>내일부터 사흘</dd></div>
+        <div><dt>금요일 2박 3일 가족 여행</dt><dd>금요일 ~ 일요일</dd></div>
+        <div><dt>12/28~12/30 워크숍</dt><dd>12월 28일 ~ 30일</dd></div>
+      </dl>
       <ul class="tips">
         <li>날짜는 문장 맨 앞에 있을 때만 읽어요. 시간은 문장 중간에 있어도 읽어요.</li>
         <li>오전·오후 없이 1~7시를 말하면 오후로 봐요. 틀리면 수정에서 고칠 수 있어요.</li>
@@ -236,8 +243,10 @@
       <h3>기록 다루기</h3>
       <ul class="tips">
         <li><strong>동그라미</strong>: 누르면 한 일로 바뀌고, 다시 누르면 되돌려요.</li>
-        <li><strong>화살표</strong>: 다음 날로 옮겨요.</li>
-        <li><strong>연필</strong>: 글과 시간을 고쳐요. 시간을 비우면 시간이 없어져요.</li>
+        <li><strong>화살표</strong>: 다음 날로 옮겨요. 여러 날 일정은 통째로 하루 미뤄요.</li>
+        <li><strong>연필</strong>: 글, 날짜, 끝나는 날, 시간을 고치고 <strong>저장</strong>을 눌러요.</li>
+        <li>다른 날로 옮기기: 연필을 누르고 <strong>날짜</strong>를 바꿔요. 여러 날 일정은 기간이 통째로 옮겨져요.</li>
+        <li>여러 날 일정으로 만들기: <strong>끝나는 날</strong>을 넣어요. 비우면 하루 일정이 돼요. 시간도 비우면 없어져요.</li>
         <li><strong>휴지통</strong>: 지워요. 바로 뒤에 뜨는 되돌리기로 살릴 수 있어요.</li>
         <li>끝내지 못한 일은 오늘 화면에 "밀린 일"로 계속 따라와요.</li>
       </ul>
@@ -248,9 +257,9 @@
       <ul class="tips">
         <li><strong>하루</strong>: 그 날의 남은 일, 메모, 한 일을 보고 고쳐요.</li>
         <li><strong>주간</strong>: 월요일부터 일요일까지 날짜별로 모아 봐요.</li>
-        <li><strong>달력</strong>: 한 달을 봐요. 날짜를 누르면 아래에 그 날 기록이 나오고, 한 번 더 누르면 그 날 화면이 열려요.</li>
+        <li><strong>달력</strong>: 한 달을 봐요. 날짜를 누르면 아래에 그 날 기록이 나오고, 거기서 바로 체크하거나 고칠 수 있어요. 한 번 더 누르면 그 날 화면이 열려요.</li>
         <li>맨 위 ‹ › 로 하루, 한 주, 한 달씩 넘겨요. 날짜 글자를 누르면 원하는 날로 바로 가요.</li>
-        <li>주간과 달력에서 기록을 누르면 그 날 화면으로 가요.</li>
+        <li>주간에서 기록을 누르면 그 날 화면으로 가요.</li>
       </ul>
     </section>
 

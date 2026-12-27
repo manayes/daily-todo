@@ -96,6 +96,12 @@ export const validTime = (value) => (typeof value === 'string' && TIME_RE.test(v
 /** 할 일이 아니라 적어 두기만 하는 기록(메모 · 아이디어)인지. */
 export const isNote = (item) => item.kind === 'idea' || item.kind === 'memo';
 
+/** 기록이 놓인 마지막 날. 여러 날에 걸친 일정이면 끝나는 날, 아니면 그 날. */
+export const lastDay = (item) => (item.endDay > item.day ? item.endDay : item.day);
+
+/** 그 날이 기록의 날(기간 일정이면 기간 안)인지. */
+export const covers = (item, day) => item.day <= day && day <= lastDay(item);
+
 export function normalizeItem(raw) {
   if (!raw || typeof raw.text !== 'string' || !raw.text.trim()) return null;
   const createdAt = Number(raw.createdAt) || Date.now();
@@ -120,6 +126,8 @@ export function normalizeItem(raw) {
   // 시각(예: '15:00')은 정해진 기록에만 둔다. 없는 기록은 예전 모양 그대로다.
   const time = kind ? null : validTime(raw.time);
   if (time) item.time = time;
+  // 끝나는 날은 여러 날에 걸친 할 일에만 둔다 (시작한 날보다 뒤여야 한다).
+  if (!kind && DAY_RE.test(raw.endDay) && raw.endDay > day) item.endDay = raw.endDay;
   // 종류도 메모일 때만 둔다. 없으면 할 일이다.
   if (kind) item.kind = kind;
   return item;

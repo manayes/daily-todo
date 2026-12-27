@@ -142,12 +142,19 @@ const weekdayFormat = new Intl.DateTimeFormat('ko-KR', { weekday: 'long' });
 const dayOnlyFormat = new Intl.DateTimeFormat('ko-KR', { day: 'numeric' });
 
 /** '12월 21일 ~ 27일'. 달이 바뀌면 뒤쪽에도 달을 적는다. */
-function formatWeekRange(start) {
-  const end = store.addDays(start, 6);
+function formatRange(start, end) {
   const sameMonth = start.slice(0, 7) === end.slice(0, 7);
   const tail = sameMonth ? dayOnlyFormat.format(store.parseDay(end)) : formatShortDay(end);
   return `${formatShortDay(start)} ~ ${tail}`;
 }
+
+const formatWeekRange = (start) => formatRange(start, store.addDays(start, 6));
+
+/** 여러 날에 걸친 일정의 기간 '12월 28일 ~ 30일'. 하루짜리면 ''. */
+const periodText = (item) => (item.endDay ? formatRange(item.day, item.endDay) : '');
+
+/** 기록이 놓인 곳을 말로: 기간, 또는 '내일', 또는 '1월 5일'. */
+const placeText = (item) => periodText(item) || relativeLabel(item.day) || formatShortDay(item.day);
 
 function relativeWeekLabel(start) {
   const diff = store.diffDays(start, store.weekStart(store.dayKey())) / 7;
@@ -184,16 +191,21 @@ function byTime(a, b) {
   return a.time ? -1 : b.time ? 1 : 0;
 }
 
+const { lastDay, covers } = store;
+
+/** 끝낸 일이 그 날 목록에 나오는지: 끝낸 날, 그리고 기간 일정이면 기간의 모든 날. */
+const shownDone = (t, day) => store.doneDay(t) === day || (Boolean(t.endDay) && covers(t, day));
+
 function dayData(day) {
   const today = store.dayKey();
 
-  // 오늘 화면에는 지난 날에 못 끝낸 일도 함께 보여 준다.
+  // 오늘 화면에는 지난 날에 못 끝낸 일도 함께 보여 준다. 기간 일정은 기간 안의 날마다 나온다.
   const remaining = items
-    .filter((t) => !t.done && !isNote(t) && (t.day === day || (day === today && t.day < today)))
+    .filter((t) => !t.done && !isNote(t) && (covers(t, day) || (day === today && lastDay(t) < today)))
     .sort((a, b) => (a.day === b.day ? byTime(a, b) || b.createdAt - a.createdAt : a.day > b.day ? -1 : 1));
 
   const done = items
-    .filter((t) => t.done && store.doneDay(t) === day)
+    .filter((t) => t.done && shownDone(t, day))
     .sort((a, b) => (b.doneAt || b.createdAt) - (a.doneAt || a.createdAt));
 
   // 메모와 아이디어는 적은 날에만 있고, 다음 날로 밀리지 않는다.
@@ -209,18 +221,21 @@ function dayData(day) {
  * 그 날 끝낸 일과, 그 날 몫으로 남아 있던 일만 본다. 다음 날 이후에 끝낸 일은
  * 여전히 "그 날에는 남아 있던 일"로 쳐서, 지난 날의 정리가 괜히 낡아 보이지 않게 한다.
  */
+const itemBody = (t) => `${t.id}|${t.text}${t.time ? `|${t.time}` : ''}${t.endDay ? `|~${t.endDay}` : ''}`;
+
 function daySignature(day) {
   const lines = [];
   for (const t of items) {
     const doneOn = t.done ? store.doneDay(t) : null;
-    // 시각은 있을 때만 붙여서, 시각이 없던 때 만든 정리의 지문과 어긋나지 않게 한다.
-    const body = `${t.id}|${t.text}${t.time ? `|${t.time}` : ''}`;
+    // 시각과 기간은 있을 때만 붙여서, 그것이 없던 때 만든 정리의 지문과 어긋나지 않게 한다.
+    const body = itemBody(t);
     if (isNote(t)) {
       if (t.day === day) lines.push(`n|${body}`);
       continue;
     }
     if (doneOn === day) lines.push(`d|${body}`);
-    else if (t.day === day && (!t.done || doneOn > day)) lines.push(`r|${body}`);
+    else if (covers(t, day) && (!t.done || doneOn > day)) lines.push(`r|${body}`);
+    else if (t.done && t.endDay && covers(t, day)) lines.push(`d|${body}`);
   }
   let hash = 5381;
   for (const ch of lines.sort().join('\n')) hash = (hash * 33 + ch.codePointAt(0)) >>> 0;
@@ -240,7 +255,7 @@ function summaryNote(data, day) {
   if (total > 0 && data.remaining.length === 0) parts.push('모두 끝냈어요');
   if (data.notes.length) parts.push(`메모 ${data.notes.length}건`);
 
-  const late = data.remaining.filter((t) => t.day < day).length;
+  const late = data.remaining.filter((t) => lastDay(t) < day).length;
   if (late) parts.push(`밀린 일 ${late}건 포함`);
 
   const voiceCount = data.recorded.filter((t) => t.source === 'voice').length;
@@ -277,19 +292,20 @@ function addEntry(raw, source) {
     text: parsed.text,
     day: parsed.day,
     done: parsed.done,
-    doneAt: parsed.done ? store.stampOn(parsed.day) : null,
+    doneAt: parsed.done ? store.stampOn(parsed.endDay || parsed.day) : null,
     createdAt: Date.now(),
     source,
   };
   if (parsed.time) item.time = parsed.time;
+  if (parsed.endDay) item.endDay = parsed.endDay;
   if (parsed.kind) item.kind = parsed.kind;
   items.unshift(item);
   commit();
 
   // 눈앞에 그대로 보이는 평범한 입력에는 알림을 띄우지 않는다.
-  const elsewhere = viewMode === 'week' || parsed.day !== viewDay;
-  if (source === 'voice' || elsewhere || parsed.done || parsed.kind) {
-    const where = elsewhere ? `${relativeLabel(parsed.day) || formatShortDay(parsed.day)} ` : '';
+  const elsewhere = viewMode === 'week' || !covers(item, viewDay);
+  if (source === 'voice' || elsewhere || parsed.done || parsed.kind || parsed.endDay) {
+    const where = elsewhere || parsed.endDay ? `${placeText(item)} ` : '';
     const when = parsed.time ? `${formatClock(parsed.time)} ` : '';
     showToast(
       `${where}${when}${parsed.kind ? KIND_LABEL[parsed.kind] : parsed.done ? '한 일' : '할 일'}로 기록했어요`,
@@ -308,8 +324,9 @@ function toggleItem(id) {
     item.done = false;
     item.doneAt = null;
     // 되돌린 항목이 지금 화면에서 사라지지 않게 한다.
-    const visible = item.day === viewDay || (viewDay === today && item.day < today);
-    if (!visible) item.day = viewDay;
+    const visible = covers(item, viewDay) || (viewDay === today && lastDay(item) < today);
+    // 기간 일정은 길이를 그대로 두고, 보고 있는 날에 끝나도록 옮긴다.
+    if (!visible) setDay(item, store.addDays(viewDay, store.diffDays(item.day, lastDay(item))));
   } else {
     item.done = true;
     // 지난 날을 보며 체크하면 그 날 한 일로 남긴다.
@@ -318,26 +335,78 @@ function toggleItem(id) {
   commit();
 }
 
-/** 고친 글과 시각을 저장한다. 글을 비우면 원래 글을 두고, 시각을 비우면 시각을 없앤다. */
-function saveEdit(id, text, time) {
+/** 기록을 다른 날로 옮긴다. 기간 일정은 길이를 그대로 두고 통째로 옮긴다. */
+function setDay(item, day) {
+  if (item.endDay) item.endDay = store.addDays(item.endDay, store.diffDays(day, item.day));
+  item.day = day;
+}
+
+/** 수정 칸에 보여 줄 날짜. 끝낸 하루짜리 일은 끝낸 날에 놓여 있으므로 그 날이다. */
+const editDay = (item) => (item.done && !item.endDay ? store.doneDay(item) : item.day);
+
+/** 같은 시각을 다른 날로 옮긴 값. */
+function stampAt(ms, day) {
+  const from = new Date(ms);
+  const date = store.parseDay(day);
+  date.setHours(from.getHours(), from.getMinutes(), from.getSeconds());
+  return date.getTime();
+}
+
+/**
+ * 고친 글, 시각, 날짜를 저장한다. 글을 비우면 원래 글을 두고, 시각을 비우면 시각을 없앤다.
+ * day는 기록을 둘 날, endDay는 여러 날 일정이 끝나는 날(비우면 하루 일정)이다.
+ */
+function saveEdit(id, { text, time, day, endDay }) {
   const item = find(id);
-  if (item) {
-    // 할 일을 고치면서 맨 앞에 '메모'나 '아이디어'를 붙이면 메모로 바꾼다.
-    const note = !isNote(item) && text ? splitNote(text) : null;
-    if (note) {
-      item.kind = note.kind;
-      item.text = note.text;
-      item.done = false;
-      item.doneAt = null;
-      delete item.time;
-    } else {
-      if (text) item.text = text;
-      if (time && !isNote(item)) item.time = time;
-      else delete item.time;
-    }
-  }
   editingId = null;
+  if (!item) {
+    render();
+    return;
+  }
+  const before = { day: item.day, endDay: item.endDay || null };
+
+  // 할 일을 고치면서 맨 앞에 '메모'나 '아이디어'를 붙이면 메모로 바꾼다.
+  const note = !isNote(item) && text ? splitNote(text) : null;
+  if (note) {
+    item.kind = note.kind;
+    item.text = note.text;
+    item.done = false;
+    item.doneAt = null;
+    delete item.time;
+    delete item.endDay;
+  } else {
+    if (text) item.text = text;
+    if (time && !isNote(item)) item.time = time;
+    else delete item.time;
+  }
+
+  // 날짜를 바꿨으면 그 날로 옮긴다. 기간 일정은 끝나는 날도 같이 따라간다.
+  if (day && day !== editDay(item)) {
+    const single = !item.endDay;
+    setDay(item, day);
+    if (item.done && single) item.doneAt = stampAt(item.doneAt || item.createdAt, day);
+  }
+  // 끝나는 날 칸을 손댔으면 그 값으로 한다. 시작한 날보다 뒤가 아니면 하루 일정이다.
+  if (!isNote(item) && endDay !== before.endDay) {
+    if (endDay && endDay > item.day) item.endDay = endDay;
+    else delete item.endDay;
+  }
   commit();
+
+  const moved = item.day !== before.day;
+  const respanned = !isNote(item) && (item.endDay || null) !== before.endDay;
+  const badEnd = !isNote(item) && endDay && endDay !== before.endDay && endDay < item.day;
+  if (moved || respanned || badEnd) {
+    const message = badEnd
+      ? '끝나는 날이 시작보다 앞이라 하루 일정으로 뒀어요'
+      : moved
+        ? `${placeText(item)}로 옮겼어요`
+        : item.endDay
+          ? `기간을 ${placeText(item)}로 바꿨어요`
+          : '하루 일정으로 바꿨어요';
+    // 지금 보는 날에서 사라졌으면 바로 가 볼 수 있게 한다.
+    showToast(message, covers(item, viewDay) ? undefined : { label: '보기', run: () => openItem(editDay(item), id) });
+  }
 }
 
 /** 메모나 아이디어를 할 일로 바꾼다. 그 날의 남은 일이 된다. */
@@ -354,6 +423,7 @@ function turnIntoTask(id) {
       if (!again || again.done) return;
       again.kind = kind;
       delete again.time;
+      delete again.endDay;
       commit();
     },
   });
@@ -376,9 +446,10 @@ function deleteItem(id) {
 function moveToNextDay(id) {
   const item = find(id);
   if (!item) return;
-  item.day = store.addDays(viewDay, 1);
+  // 밀린 일은 보고 있는 날의 다음 날부터 하도록 옮기고, 그 밖에는 하루 미룬다 (기간 일정은 통째로).
+  setDay(item, lastDay(item) < viewDay ? store.addDays(viewDay, 1) : store.addDays(item.day, 1));
   commit();
-  showToast(`${relativeLabel(item.day) || formatShortDay(item.day)}로 옮겼어요`);
+  showToast(`${placeText(item)}로 옮겼어요`);
 }
 
 function goToDay(day) {
@@ -412,15 +483,18 @@ const homeDay = (item) => (item.done ? store.doneDay(item) : item.day);
 
 // ---------- 주간 모아 보기 ----------
 
-/** 그 날에 끝낸 일과 그 날 몫으로 남은 일. 주간 화면과 달력에서 쓴다 (밀린 일은 넣지 않는다). */
+/**
+ * 그 날에 끝낸 일과 그 날 몫으로 남은 일. 주간 화면과 달력에서 쓴다 (밀린 일은 넣지 않는다).
+ * 기간 일정은 기간 안의 날마다 들어간다.
+ */
 function dayLists(day) {
   return {
     day,
     done: items
-      .filter((t) => t.done && store.doneDay(t) === day)
+      .filter((t) => t.done && shownDone(t, day))
       .sort((a, b) => (a.doneAt || a.createdAt) - (b.doneAt || b.createdAt)),
     remaining: items
-      .filter((t) => !t.done && !isNote(t) && t.day === day)
+      .filter((t) => !t.done && !isNote(t) && covers(t, day))
       .sort((a, b) => byTime(a, b) || a.createdAt - b.createdAt),
     notes: items.filter((t) => isNote(t) && t.day === day).sort((a, b) => a.createdAt - b.createdAt),
   };
@@ -435,7 +509,8 @@ function countsText(lists) {
   return counts.join(' · ');
 }
 
-const listRows = (lists) => [...lists.remaining, ...lists.notes, ...lists.done].map((t) => renderRow(t));
+const listRows = (lists) =>
+  [...lists.remaining, ...lists.notes, ...lists.done].map((t) => renderRow(t, { day: lists.day }));
 
 function weekData(start) {
   const end = store.addDays(start, 6);
@@ -448,13 +523,16 @@ function weekData(start) {
     return created >= start && created <= end;
   });
 
+  // 기간 일정은 여러 날에 나오므로 한 번만 센다.
+  const unique = (key) => new Set(days.flatMap((d) => d[key].map((t) => t.id))).size;
+
   return {
     days,
     recorded,
-    done: days.reduce((n, d) => n + d.done.length, 0),
-    remaining: days.reduce((n, d) => n + d.remaining.length, 0),
+    done: unique('done'),
+    remaining: unique('remaining'),
     // 이번 주를 볼 때만: 지난주 이전부터 끝내지 못하고 넘어온 일
-    carried: today >= start && today <= end ? items.filter((t) => !t.done && !isNote(t) && t.day < start) : [],
+    carried: today >= start && today <= end ? items.filter((t) => !t.done && !isNote(t) && lastDay(t) < start) : [],
   };
 }
 
@@ -463,7 +541,7 @@ const weekKey = (start) => `week-${start}`;
 
 /** 그 주 기록의 지문. 주간 AI 정리를 만든 뒤 기록이 바뀌었는지 알아보는 데 쓴다. */
 function weekSignature(data) {
-  const body = (t) => `${t.id}|${t.text}${t.time ? `|${t.time}` : ''}`;
+  const body = itemBody;
   const lines = [];
   for (const d of data.days) {
     for (const t of d.done) lines.push(`d|${d.day}|${body(t)}`);
@@ -492,7 +570,7 @@ function weekNote(data) {
 }
 
 /** 주간 화면과 검색 결과에 쓰는 읽기 전용 줄. 누르면 그 날로 간다. */
-function renderRow(item, { terms = [], showDay = false } = {}) {
+function renderRow(item, { terms = [], showDay = false, day = '' } = {}) {
   const note = isNote(item);
   const li = document.createElement('li');
   li.className = 'row' + (note ? ' kind-note' : item.done ? ' done' : '');
@@ -500,7 +578,7 @@ function renderRow(item, { terms = [], showDay = false } = {}) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'row-btn';
-  btn.dataset.day = homeDay(item);
+  btn.dataset.day = day || homeDay(item); // 기간 일정은 그 줄이 놓인 날을 연다
   btn.dataset.id = item.id;
 
   const body = document.createElement('span');
@@ -509,11 +587,12 @@ function renderRow(item, { terms = [], showDay = false } = {}) {
   text.append(...highlight(item.text, terms));
   if (item.time) body.append(span('when', formatClock(item.time)));
   body.append(text);
+  if (item.endDay && !showDay) body.append(span('period', periodText(item)));
 
   if (showDay) {
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.append(span('', formatDay(homeDay(item))), span('', statusLabel(item)));
+    meta.append(span('', periodText(item) || formatDay(homeDay(item))), span('', statusLabel(item)));
     body.append(meta);
   }
 
@@ -523,7 +602,8 @@ function renderRow(item, { terms = [], showDay = false } = {}) {
   btn.append(mark, body);
   if (!showDay) {
     const when = item.time ? `${formatClock(item.time)} ` : '';
-    btn.setAttribute('aria-label', `${statusLabel(item)}: ${when}${item.text}`);
+    const period = item.endDay ? `, ${periodText(item)}` : '';
+    btn.setAttribute('aria-label', `${statusLabel(item)}: ${when}${item.text}${period}`);
   }
   li.append(btn);
   return li;
@@ -604,32 +684,56 @@ function renderMonth() {
   const first = `${viewDay.slice(0, 7)}-01`;
   const last = store.addDays(store.addMonths(first, 1), -1);
 
-  // 날짜별로 남은 일과 한 일의 수를 센다.
+  // 화면에 나오는 날짜 범위: 월요일에 시작하는 주 단위로 채운다.
+  const gridStart = store.weekStart(first);
+  const gridEnd = store.addDays(store.weekStart(last), 6);
+
+  // 날짜별로 남은 일과 한 일의 수를 센다. 기간 일정은 기간 안의 날마다 세고, 띠로도 잇는다.
   const remaining = new Map();
   const done = new Map();
   const notes = new Map();
+  const spans = new Map(); // 날짜 → { prev, next, open }: 기간 일정의 띠
   const bump = (map, day) => map.set(day, (map.get(day) || 0) + 1);
-  for (const t of items) {
-    if (isNote(t)) bump(notes, t.day);
-    else if (t.done) bump(done, store.doneDay(t));
-    else bump(remaining, t.day);
-  }
-
-  // 월요일에 시작하는 주 단위로 채운다. 앞뒤 달의 날은 흐리게 보인다.
-  const cells = [];
   let monthDone = 0;
   let monthRemaining = 0;
   let monthNotes = 0;
-  for (let day = store.weekStart(first); day <= last || cells.length % 7; day = store.addDays(day, 1)) {
+  for (const t of items) {
+    // 이 기록이 놓이는 날들 (화면에 나오는 범위 안에서)
+    const days = [];
+    if (isNote(t) || (t.done && !t.endDay)) {
+      days.push(isNote(t) ? t.day : store.doneDay(t));
+    } else {
+      const to = lastDay(t) < gridEnd ? lastDay(t) : gridEnd;
+      for (let day = t.day > gridStart ? t.day : gridStart; day <= to; day = store.addDays(day, 1)) {
+        days.push(day);
+        if (!t.endDay) continue;
+        const band = spans.get(day) || { prev: false, next: false, open: false };
+        band.prev = band.prev || day > t.day;
+        band.next = band.next || day < t.endDay;
+        band.open = band.open || !t.done;
+        spans.set(day, band);
+      }
+      if (t.done && !covers(t, store.doneDay(t))) days.push(store.doneDay(t));
+    }
+
+    const map = isNote(t) ? notes : t.done ? done : remaining;
+    for (const day of days) bump(map, day);
+    // 이 달의 합계에는 기록 하나를 한 번만 센다.
+    if (days.some((day) => day >= first && day <= last)) {
+      if (isNote(t)) monthNotes += 1;
+      else if (t.done) monthDone += 1;
+      else monthRemaining += 1;
+    }
+  }
+
+  // 앞뒤 달의 날은 흐리게 보인다.
+  const cells = [];
+  for (let day = gridStart; day <= gridEnd; day = store.addDays(day, 1)) {
     const inMonth = day >= first && day <= last;
     const r = remaining.get(day) || 0;
     const d = done.get(day) || 0;
     const n = notes.get(day) || 0;
-    if (inMonth) {
-      monthRemaining += r;
-      monthDone += d;
-      monthNotes += n;
-    }
+    const band = spans.get(day);
 
     const cell = document.createElement('button');
     cell.type = 'button';
@@ -641,7 +745,7 @@ function renderMonth() {
     cell.setAttribute('aria-pressed', String(day === viewDay));
     cell.setAttribute(
       'aria-label',
-      [formatDay(day), day === today && '오늘', r && `남은 일 ${r}건`, d && `한 일 ${d}건`, n && `메모 ${n}건`]
+      [formatDay(day), day === today && '오늘', r && `남은 일 ${r}건`, d && `한 일 ${d}건`, n && `메모 ${n}건`, band && '여러 날 일정']
         .filter(Boolean)
         .join(', ')
     );
@@ -651,6 +755,14 @@ function renderMonth() {
     if (d) marks.append(span('cal-done', `✓${countLabel(d)}`));
     if (n) marks.append(span('cal-note', ''));
     cell.append(span('cal-num', String(Number(day.slice(8)))), marks);
+    if (band) {
+      // 앞뒤 날로 이어지는 쪽은 칸 끝까지 붙여 한 줄로 보이게 한다.
+      const bar = span('cal-span', '');
+      if (band.prev) bar.classList.add('prev');
+      if (band.next) bar.classList.add('next');
+      if (!band.open) bar.classList.add('closed');
+      cell.append(bar);
+    }
     cells.push(cell);
   }
   els.calGrid.replaceChildren(...cells);
@@ -668,7 +780,8 @@ function renderMonth() {
 
   els.monthDayCount.textContent = countsText(lists);
 
-  const rows = listRows(lists);
+  // 하루 화면과 같은 줄이라 여기서 바로 체크하고 고칠 수 있다.
+  const rows = [...lists.remaining, ...lists.notes, ...lists.done].map((t) => renderItem(t, viewDay));
   els.monthDayList.replaceChildren(...rows);
   els.monthDayList.hidden = rows.length === 0;
   els.monthDayEmpty.hidden = rows.length > 0;
@@ -786,6 +899,20 @@ function span(className, text) {
   return el;
 }
 
+/** 수정 칸의 이름표 달린 입력칸. */
+function editField(label, type, className, value, hint) {
+  const wrap = document.createElement('label');
+  wrap.className = 'edit-field';
+  const input = document.createElement('input');
+  input.type = type;
+  input.className = className;
+  input.value = value;
+  input.setAttribute('aria-label', hint);
+  input.title = hint;
+  wrap.append(span('', label), input);
+  return wrap;
+}
+
 function renderItem(item, day) {
   const note = isNote(item);
   const li = document.createElement('li');
@@ -818,17 +945,27 @@ function renderItem(item, day) {
     input.maxLength = 200;
     input.setAttribute('aria-label', '기록 수정');
 
-    const time = document.createElement('input');
-    time.type = 'time';
-    time.className = 'edit-time';
-    time.value = item.time || '';
-    time.setAttribute('aria-label', '시각 (비우면 시각 없음)');
-    time.title = '시각';
-
     const row = document.createElement('div');
     row.className = 'edit-row';
-    row.append(input);
-    if (!note) row.append(time);
+    row.append(input, editField('날짜', 'date', 'edit-date', editDay(item), '기록을 둘 날짜'));
+    if (!note) {
+      row.append(
+        editField('끝나는 날', 'date', 'edit-end', item.endDay || '', '여러 날 일정이 끝나는 날 (비우면 하루 일정)'),
+        editField('시각', 'time', 'edit-time', item.time || '', '시각 (비우면 시각 없음)')
+      );
+    }
+
+    const buttons = document.createElement('span');
+    buttons.className = 'edit-buttons';
+    for (const [action, label] of [['cancel', '취소'], ['save', '저장']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `text-btn edit-${action}`;
+      btn.dataset.action = action;
+      btn.textContent = label;
+      buttons.append(btn);
+    }
+    row.append(buttons);
     body.append(row);
   } else {
     body.append(span('text', item.text));
@@ -837,6 +974,11 @@ function renderItem(item, day) {
     meta.className = 'meta';
 
     if (note) meta.append(span('kind', KIND_LABEL[item.kind]));
+    if (item.endDay) {
+      // 기간 안의 날을 보고 있으면 며칠째인지도 적는다.
+      const nth = covers(item, day) ? ` · ${store.diffDays(day, item.day) + 1}일째` : '';
+      meta.append(span('period', `${periodText(item)}${nth}`));
+    }
     if (item.time) meta.append(span('when', formatClock(item.time)));
 
     if (item.done) {
@@ -854,8 +996,8 @@ function renderItem(item, day) {
       meta.append(v);
     }
 
-    if (!item.done && item.day < day) {
-      meta.append(span('late', `${store.diffDays(day, item.day)}일 밀림`));
+    if (!item.done && lastDay(item) < day) {
+      meta.append(span('late', `${store.diffDays(day, lastDay(item))}일 밀림`));
     }
 
     if (meta.childElementCount) body.append(meta);
@@ -947,7 +1089,8 @@ function render() {
   els.notesSection.hidden = data.notes.length === 0;
   els.empty.hidden = total + data.notes.length > 0;
 
-  const editInput = els.lists.querySelector('.edit-input');
+  // 달력에서는 아래 목록의 칸이 보이는 칸이다.
+  const editInput = (month ? els.monthDayList : els.lists).querySelector('.edit-input');
   if (editInput) {
     editInput.focus();
     editInput.setSelectionRange(editInput.value.length, editInput.value.length);
@@ -1281,67 +1424,89 @@ els.weekAiClear.addEventListener('click', () => clearSummary(weekKey(store.weekS
 
 const idOf = (target) => target.closest('.item')?.dataset.id;
 
-els.lists.addEventListener('change', (e) => {
-  if (e.target.classList.contains('check')) toggleItem(idOf(e.target));
-});
+// 고치는 칸: 글, 날짜, 끝나는 날, 시각
+const EDIT_FIELDS = ['edit-input', 'edit-date', 'edit-end', 'edit-time'];
+const isEditField = (el) => EDIT_FIELDS.some((name) => el?.classList?.contains(name));
+const validDayValue = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : null);
 
-els.lists.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-action]');
-  if (!btn) return;
-  const id = idOf(btn);
-  switch (btn.dataset.action) {
-    case 'delete':
-      deleteItem(id);
-      break;
-    case 'next':
-      moveToNextDay(id);
-      break;
-    case 'task':
-      turnIntoTask(id);
-      break;
-    case 'edit':
-      editingId = id;
-      render();
-      break;
-  }
-});
-
-els.lists.addEventListener('dblclick', (e) => {
-  if (!e.target.classList.contains('text')) return;
-  editingId = idOf(e.target);
-  render();
-});
-
-// 고치는 칸은 글과 시각 두 개다. 둘 사이를 오갈 때는 저장하지 않고, 둘 다 벗어나면 저장한다.
-const isEditField = (el) => Boolean(el?.classList?.contains('edit-input') || el?.classList?.contains('edit-time'));
-
-function saveEditFrom(field) {
-  const li = field.closest('.item');
-  saveEdit(
-    li.dataset.id,
-    li.querySelector('.edit-input').value.trim(),
-    store.validTime((li.querySelector('.edit-time')?.value || '').slice(0, 5)) // 메모에는 시각 칸이 없다
-  );
+function saveEditFrom(el) {
+  const li = el.closest('.item');
+  const value = (name) => li.querySelector(`.${name}`)?.value || ''; // 메모에는 시각과 끝나는 날 칸이 없다
+  saveEdit(li.dataset.id, {
+    text: value('edit-input').trim(),
+    time: store.validTime(value('edit-time').slice(0, 5)),
+    day: validDayValue(value('edit-date')),
+    endDay: validDayValue(value('edit-end')),
+  });
 }
 
-els.lists.addEventListener('keydown', (e) => {
-  if (!isEditField(e.target)) return;
-  // 한글 조합 중의 Enter는 글자 확정용이므로 무시한다.
-  if (e.isComposing || e.keyCode === 229) return;
-  if (e.key === 'Enter') {
-    saveEditFrom(e.target);
-  } else if (e.key === 'Escape') {
-    editingId = null;
-    render();
-  }
-});
+/** 다른 기록을 고치러 가기 전에, 열려 있는 수정 칸을 저장한다. */
+function startEdit(root, id) {
+  const open = root.querySelector('.item.editing');
+  if (open && open.dataset.id !== id) saveEditFrom(open);
+  editingId = id;
+  render();
+}
 
-els.lists.addEventListener('focusout', (e) => {
-  if (!isEditField(e.target)) return;
-  if (editingId !== idOf(e.target)) return; // Enter/Esc로 이미 처리됨
-  if (isEditField(e.relatedTarget) && idOf(e.relatedTarget) === editingId) return; // 글 ↔ 시각
-  saveEditFrom(e.target);
-});
+// 하루 화면의 목록과 달력 아래 목록은 같은 줄을 쓰고, 같은 동작을 한다.
+for (const root of [els.lists, els.monthDayList]) {
+  root.addEventListener('change', (e) => {
+    if (e.target.classList.contains('check')) toggleItem(idOf(e.target));
+  });
+
+  root.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const id = idOf(btn);
+    switch (btn.dataset.action) {
+      case 'delete':
+        deleteItem(id);
+        break;
+      case 'next':
+        moveToNextDay(id);
+        break;
+      case 'task':
+        turnIntoTask(id);
+        break;
+      case 'edit':
+        startEdit(root, id);
+        break;
+      case 'save':
+        saveEditFrom(btn);
+        break;
+      case 'cancel':
+        editingId = null;
+        render();
+        break;
+    }
+  });
+
+  root.addEventListener('dblclick', (e) => {
+    if (e.target.classList.contains('text')) startEdit(root, idOf(e.target));
+  });
+
+  root.addEventListener('keydown', (e) => {
+    if (!isEditField(e.target)) return;
+    // 한글 조합 중의 Enter는 글자 확정용이므로 무시한다.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      saveEditFrom(e.target);
+    } else if (e.key === 'Escape') {
+      editingId = null;
+      render();
+    }
+  });
+
+  // 수정 칸을 떠나 다른 곳으로 가면 저장한다. 칸 사이를 오가거나, 날짜·시각 고르는 창이 뜨거나,
+  // 빈 곳을 눌러 초점만 사라진 때에는 그대로 둔다 (저장 · 취소 버튼이 있다).
+  root.addEventListener('focusout', (e) => {
+    if (!isEditField(e.target)) return;
+    const li = e.target.closest('.item');
+    if (editingId !== li.dataset.id) return; // Enter/Esc로 이미 처리됨
+    if (!e.relatedTarget || li.contains(e.relatedTarget)) return;
+    saveEditFrom(e.target);
+  });
+}
 
 // 사용법
 function openHelp() {

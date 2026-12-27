@@ -6,6 +6,9 @@
 // 문장 중간의 시각("치과 3시에 가기")은 시각만 읽고 글은 그대로 둔다.
 // 문장 중간의 날짜는 읽지 않는다. 잘못 읽어 엉뚱한 날에 넣는 것보다
 // 글에 그대로 남겨 두는 편이 낫기 때문이다.
+//
+// 날짜 두 개를 이어 말하면 여러 날에 걸친 일정으로 읽는다.
+//   "28일부터 30일까지 출장", "12/28~12/30 출장", "내일부터 3일간 교육", "금요일 2박 3일 여행"
 
 import { addDays, addMonths, dayKey, parseDay, weekStart } from './store.js';
 
@@ -53,8 +56,9 @@ const HOUR_WORDS = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일�
 
 const PERIOD = '(오전|오후|아침|낮|점심|저녁|밤|새벽)';
 // 표현 뒤에 붙는 조사와, 그 뒤의 띄어쓰기(또는 문장 끝)
-const TAIL = '(?:에는|에도|은|는|에|까지|부터|쯤|경|도|날)?(?:[\\s,]+|$)';
-const rx = (body) => new RegExp(`^(?:${body})${TAIL}`);
+// 조사는 마지막 묶음으로 잡아 둔다 ('부터'와 '까지'로 기간을 알아본다).
+const TAIL = '(에는|에도|에서|은|는|에|까지|부터|쯤|경|도|날)?(?:[\\s,]+|$)';
+const rx = (body) => Object.assign(new RegExp(`^(?:${body})${TAIL}`), { body });
 
 /** 실제로 있는 날짜면 'YYYY-MM-DD', 아니면 null (2월 30일 같은 것). */
 function validDay(y, m, d) {
@@ -66,6 +70,8 @@ function validDay(y, m, d) {
  * 날짜 표현들. 각 항목은 맞은 부분(m)과 { today, past }를 받아 날짜를 돌려준다.
  * past는 "다녀왔다"처럼 이미 지난 일을 말하는 문장인지로, 요일이나 날짜만 말했을 때
  * 지난 쪽으로 볼지 다가오는 쪽으로 볼지를 정한다.
+ * anchored는 기준일(today)에 따라 날짜가 달라지는 표현으로, 기간의 끝으로 쓰일 때는
+ * 시작한 날을 기준일로 삼는다.
  */
 const DATE_RULES = [
   // 3일 뒤, 2주 후, 1개월 전
@@ -106,6 +112,7 @@ const DATE_RULES = [
   },
   // 2027년 1월 5일, 12월 30일, 12/30
   {
+    anchored: true,
     re: rx('(?:(\\d{4})년\\s?)?(\\d{1,2})월\\s?(\\d{1,2})일|(\\d{1,2})/(\\d{1,2})'),
     day(m, { today, past }) {
       const month = Number(m[2] || m[4]);
@@ -123,6 +130,7 @@ const DATE_RULES = [
   },
   // 15일 (이번 달, 지났으면 다음 달). "3일 동안", "3일 연속" 같은 기간은 날짜가 아니다.
   {
+    anchored: true,
     re: rx('(\\d{1,2})일(?!\\s?(?:동안|간|연속|치|째|만에|뒤|후|전|이내|내로|차))'),
     day(m, { today, past }) {
       const [y, mo] = today.split('-').map(Number);
@@ -142,6 +150,7 @@ const DATE_RULES = [
   // 화요일: 다가오는 화요일(오늘 포함). 지난 일을 말할 때는 가장 최근의 화요일.
   {
     weekday: true,
+    anchored: true,
     re: rx(`([${WEEKDAYS}])요일`),
     day(m, { today, past }) {
       const target = WEEKDAYS.indexOf(m[1]);
@@ -200,50 +209,137 @@ function clock(period, hour, minute) {
   return `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
+// ---------- 기간 ----------
+
+// 시작 날짜에 붙어 "여기서부터"를 뜻하는 조사
+const FROM_WORDS = new Set(['부터', '에서']);
+// 띄어 쓴 물결표: "28일 ~ 30일"
+const LINK = /^[~∼〜-]\s?/;
+// "오늘부터 3일간", "내일부터 이틀 동안"
+const SPAN_DAYS = /^(?:(\d{1,2})일|(하루|이틀|사흘|나흘|닷새|일주일|열흘|보름))\s?(?:간|동안)(?:[\s,]+|$)/;
+// "2박 3일"
+const SPAN_NIGHTS = /^(\d)박\s?(\d{1,2})일(?:간|\s?동안)?(?:[\s,]+|$)/;
+// "28~30일", "12월 28~30일". "3~4일 걸림" 같은 어림은 기간이 아니다.
+const COMPACT = new RegExp(
+  `^(?:(\\d{1,2})월\\s?)?(\\d{1,2})\\s?[~∼〜-]\\s?(\\d{1,2})일(?!\\s?(?:동안|간|연속|치|째|만에|뒤|후|전|이내|내로|차|정도|쯤|걸|소요))${TAIL}`
+);
+
+const WEEKDAY_RULE = DATE_RULES.find((rule) => rule.weekday);
+// 붙여 쓴 기간의 앞쪽: "28일~", "12/28-"
+for (const rule of DATE_RULES) rule.tight = new RegExp(`^(?:${rule.re.body})\\s?[~∼〜-]\\s?(?=\\S)`);
+
+/** 글 맨 앞의 날짜 표현. 날짜로 풀리지 않는 표현(이번 주, 2월 30일)은 건너뛴다. */
+function matchDate(str, ctx) {
+  for (const rule of DATE_RULES) {
+    const m = str.match(rule.re);
+    if (m && rule.day(m, ctx) !== null) return { rule, m, length: m[0].length, particle: m[m.length - 1] || '' };
+  }
+  return null;
+}
+
 /**
- * @param {string} raw 말하거나 적은 문장
- * @param {string} baseDay 날짜 표현이 없을 때 넣을 날 (지금 보고 있는 날)
- * @param {Date} [now] 기준 시각 (시험용)
- * @returns {{ text: string, day: string, done: boolean, time: string|null, kind: 'idea'|'memo'|null }}
+ * 기간이 끝나는 날. 요일이나 날짜만 말한 것은 시작한 날 뒤로 처음 오는 그 날로 본다
+ * ("28일부터 2일까지"의 2일은 다음 달 2일). 시작보다 앞이면 기간이 아니다.
  */
-export function interpret(raw, baseDay, now = new Date()) {
-  const original = raw.replace(/\s+/g, ' ').trim();
-  const today = dayKey(now);
+function resolveEnd(hit, start, ctx) {
+  const end = hit.rule.day(hit.m, hit.rule.anchored ? { today: start, past: false } : ctx);
+  return end && end >= start ? end : null;
+}
 
-  // 메모와 아이디어는 적은 그대로 둔다. 안에 나오는 날짜나 시각은 내용의 일부다.
-  const note = splitNote(original);
-  if (note) return { text: note.text, day: baseDay, done: false, time: null, kind: note.kind };
+/** 붙여 쓴 기간: "28일~30일", "12/28~12/30", "28~30일", "12월 28~30일". */
+function matchRange(str, ctx) {
+  for (const rule of DATE_RULES) {
+    const m = str.match(rule.tight);
+    const first = m && rule.day(m, ctx);
+    if (!first) continue;
+    const hit = matchDate(str.slice(m[0].length), ctx);
+    if (hit && resolveEnd(hit, first, ctx)) return { start: { rule, m }, end: hit, length: m[0].length + hit.length };
+  }
+  const c = str.match(COMPACT);
+  if (c) {
+    const start = matchDate(`${c[1] ? `${c[1]}월 ` : ''}${c[2]}일`, ctx);
+    const end = start && matchDate(`${c[3]}일`, ctx);
+    if (end && resolveEnd(end, start.rule.day(start.m, ctx), ctx)) return { start, end, length: c[0].length };
+  }
+  return null;
+}
 
-  // 1) 문장 맨 앞에서 날짜·시각 표현을 차례로 떼어 낸다.
-  let rest = original;
-  let dateHit = null; // { rule, m }
+/** 문장 맨 앞에서 날짜·기간·시각 표현을 차례로 떼어 낸다. */
+function scan(str, today) {
+  const ctx = { today, past: false };
+  let rest = str;
+  let start = null; // 날짜 표현 { rule, m }
+  let end = null; // 기간이 끝나는 날짜 표현
+  let span = 0; // "3일간"처럼 날 수로 말한 기간
   let time = null;
+  let from = false; // 바로 앞의 날짜에 '부터'가 붙었는지
 
   for (;;) {
-    let advanced = false;
-
-    for (const rule of DATE_RULES) {
-      const m = rest.match(rule.re);
-      if (!m) continue;
-      if (dateHit) {
-        if (!rule.weekday) continue; // 날짜는 한 번만. "12월 30일 수요일"의 요일은 그냥 넘긴다.
-      } else {
-        // 날짜로 풀리지 않는 표현(이번 주, 2월 30일)은 글로 남긴다.
-        if (rule.day(m, { today, past: false }) === null) continue;
-        dateHit = { rule, m };
+    // 시작 날짜 바로 뒤에 오는 기간의 끝: "~ 30일", "(부터) 30일까지", "(부터) 3일간", "2박 3일"
+    if (start && !end && !span) {
+      const first = start.rule.day(start.m, ctx);
+      const link = rest.match(LINK);
+      if (from || link) {
+        const after = link ? rest.slice(link[0].length) : rest;
+        const hit = matchDate(after, ctx);
+        if (hit && resolveEnd(hit, first, ctx)) {
+          let { length, particle } = hit;
+          // "30일 수요일까지"처럼 요일이 따라오면 함께 넘긴다.
+          const weekday = !particle && after.slice(length).match(WEEKDAY_RULE.re);
+          if (weekday) {
+            length += weekday[0].length;
+            particle = weekday[weekday.length - 1] || '';
+          }
+          // '부터'로 이었으면 '까지'가 있어야 기간이다 ("오늘부터 금요일 회의 참석"은 기간이 아니다).
+          if (link || particle === '까지') {
+            end = hit;
+            rest = after.slice(length);
+            continue;
+          }
+        }
       }
-      rest = rest.slice(m[0].length);
-      advanced = true;
-      break;
+      const nights = rest.match(SPAN_NIGHTS);
+      const days = !nights && from && rest.match(SPAN_DAYS);
+      if (nights || days) {
+        span = nights ? Number(nights[2]) : days[1] ? Number(days[1]) : SPAN_WORDS[days[2]];
+        rest = rest.slice((nights || days)[0].length);
+        continue;
+      }
     }
-    if (advanced) continue;
 
+    if (!start) {
+      const hit = matchDate(rest, ctx);
+      if (hit) {
+        start = hit;
+        from = FROM_WORDS.has(hit.particle);
+        rest = rest.slice(hit.length);
+        continue;
+      }
+      const range = matchRange(rest, ctx);
+      if (range) {
+        start = range.start;
+        end = range.end;
+        rest = rest.slice(range.length);
+        continue;
+      }
+    } else {
+      // 날짜는 한 번만. "12월 30일 수요일"의 요일은 그냥 넘긴다.
+      const m = rest.match(WEEKDAY_RULE.re);
+      if (m) {
+        from = from || FROM_WORDS.has(m[m.length - 1]);
+        rest = rest.slice(m[0].length);
+        continue;
+      }
+    }
+
+    let advanced = false;
     if (!time) {
       for (const rule of TIME_RULES) {
         const m = rest.match(rule.re);
         const value = m && rule.time(m);
         if (!value) continue;
         time = value;
+        from = false;
         rest = rest.slice(m[0].length);
         advanced = true;
         break;
@@ -252,19 +348,51 @@ export function interpret(raw, baseDay, now = new Date()) {
     if (!advanced) break;
   }
 
+  return { rest, start, end, span, time };
+}
+
+/**
+ * @param {string} raw 말하거나 적은 문장
+ * @param {string} baseDay 날짜 표현이 없을 때 넣을 날 (지금 보고 있는 날)
+ * @param {Date} [now] 기준 시각 (시험용)
+ * @returns {{ text: string, day: string, endDay: string|null, done: boolean, time: string|null, kind: 'idea'|'memo'|null }}
+ *   endDay는 여러 날에 걸친 일정이 끝나는 날. 하루짜리면 null.
+ */
+export function interpret(raw, baseDay, now = new Date()) {
+  const original = raw.replace(/\s+/g, ' ').trim();
+  const today = dayKey(now);
+
+  // 메모와 아이디어는 적은 그대로 둔다. 안에 나오는 날짜나 시각은 내용의 일부다.
+  const note = splitNote(original);
+  if (note) return { text: note.text, day: baseDay, endDay: null, done: false, time: null, kind: note.kind };
+
+  // 1) 문장 맨 앞에서 날짜·기간·시각 표현을 떼어 낸다.
+  const found = scan(original, today);
+
   // 날짜·시각만 있고 내용이 없으면 읽지 않은 것으로 한다.
-  const text = rest.trim();
+  const text = found.rest.trim();
   if (!text) {
-    return { text: original, day: baseDay, done: baseDay <= today && looksDone(original), time: null, kind: null };
+    return { text: original, day: baseDay, endDay: null, done: baseDay <= today && looksDone(original), time: null, kind: null };
   }
 
   // 2) 지난 일인지에 따라 날짜를 정한다.
   const past = looksDone(text);
-  const day = dateHit ? dateHit.rule.day(dateHit.m, { today, past }) || baseDay : baseDay;
+  const ctx = { today, past };
+  const { start, end, span } = found;
+  let day = (start && start.rule.day(start.m, ctx)) || baseDay;
+  let endDay = null;
+  if (start && end) endDay = resolveEnd(end, day, ctx);
+  else if (start && span > 1) endDay = addDays(day, span - 1);
+  // 지난 일인데 끝이 앞날이면 한 주 앞의 요일로 본다 ("토요일부터 월요일까지 다녀왔다").
+  if (past && endDay && endDay > today && start.rule.weekday) {
+    day = addDays(day, -7);
+    endDay = addDays(endDay, -7);
+  }
+  if (endDay && endDay <= day) endDay = null;
 
   // 3) 맨 앞에 시각이 없었으면 글 안에서 찾는다. 이때 글은 고치지 않는다.
-  if (!time) time = findTime(text);
+  const time = found.time || findTime(text);
 
-  // 앞날의 일은 끝났을 수 없다.
-  return { text, day, done: day <= today && past, time, kind: null };
+  // 앞날의 일은 끝났을 수 없다. 기간 일정은 끝나는 날이 지나야 끝난 일이다.
+  return { text, day, endDay, done: (endDay || day) <= today && past, time, kind: null };
 }

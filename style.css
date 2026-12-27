@@ -385,11 +385,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 .edit-input:focus { outline: none; }
 
-/* 넓은 화면에서는 글과 시각이 한 줄, 폰에서는 시각이 아랫줄로 내려간다. */
+/* 글은 윗줄을 다 쓰고, 날짜 · 끝나는 날 · 시각 · 버튼은 아랫줄에 자리 나는 대로 놓인다. */
 .edit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-right: 8px; }
-.edit-row .edit-input { flex: 1 1 220px; min-width: 0; width: auto; }
+.edit-row .edit-input { flex: 1 1 100%; min-width: 0; width: auto; }
 .item.editing .actions { display: none; }
-.edit-time {
+.edit-field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.edit-buttons { display: inline-flex; gap: 2px; margin-left: auto; }
+.edit-cancel { color: var(--muted); }
+.edit-date, .edit-end, .edit-time {
   flex: none;
   padding: 2px 4px;
   margin: -3px 0;
@@ -399,11 +402,15 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   color: var(--text);
   font-size: 14px;
 }
-.edit-time:focus { outline: none; border-color: var(--accent); }
+.edit-date:focus, .edit-end:focus, .edit-time:focus { outline: none; border-color: var(--accent); }
 
 /* 기록에 정해 둔 시각 */
 .when { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 .row .when { margin-right: 6px; font-size: 14px; }
+
+/* 여러 날에 걸친 일정의 기간 */
+.period { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.row .period { margin-left: 6px; font-size: 12px; white-space: nowrap; }
 .row .text { display: inline; }
 
 .actions { flex: none; display: flex; }
@@ -468,13 +475,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  min-height: 54px;
+  min-height: 57px;
   padding: 4px 0;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--text);
   font-size: 15px;
+  position: relative;
 }
 .cal-day:hover { background: var(--bg); }
 .cal-day.out { opacity: .4; }
@@ -505,6 +513,21 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   text-align: center;
 }
 .cal-done { color: var(--muted); font-size: 10px; font-weight: 600; }
+
+/* 여러 날 일정의 띠. 이어지는 쪽은 칸 끝까지 닿아 옆 칸과 한 줄이 된다. */
+.cal-span {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.cal-span.prev { left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.cal-span.next { right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cal-span.closed { background: var(--muted); opacity: .6; }
+.cal-span-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--accent); vertical-align: middle; }
 
 .cal-legend {
   display: flex;
